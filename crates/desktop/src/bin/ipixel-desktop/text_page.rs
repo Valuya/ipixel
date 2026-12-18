@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use ipixel_desktop::content::{TextProgram, render_text, text_preview};
+use ipixel_desktop::content::{TextProgram, render_text, text_preview_animation};
 use ipixel_desktop::media;
 use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
@@ -273,7 +273,9 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     {
         // Speed changes apply live to the text on screen.
         let state = Rc::clone(state);
+        let refresh = Rc::clone(&refresh);
         controls.speed.connect_value_notify(move |speed| {
+            refresh();
             let value = speed.value().round().clamp(0.0, MAXIMUM_SPEED) as u8;
             if state.display().is_some() {
                 state.request(crate::session::Request::Send(Command::TextSpeed(value)));
@@ -305,10 +307,12 @@ fn refresh_preview(controls: &TextControls, state: &SharedState) {
         render_text(&program, renderer, display.panel, display.glyph_format)
     });
     if let Some(Ok(rendered)) = rendered {
-        controls.preview.show(text_preview(
+        controls.preview.play(text_preview_animation(
             &rendered.glyphs,
             display.panel,
             program.background,
+            program.effect,
+            program.speed,
         ));
     }
 }
