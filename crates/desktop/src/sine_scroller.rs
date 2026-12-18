@@ -248,27 +248,36 @@ impl WavePalette {
         Self::ALL.into_iter().find(|palette| palette.name() == name)
     }
 
-    pub fn colors(self) -> WaveColors {
-        let cycle =
-            |colors: &[[u8; 3]]| WaveColors::Cycle(colors.iter().map(|rgb| Rgb(*rgb)).collect());
-        match self {
-            WavePalette::Rainbow => WaveColors::Rainbow,
-            WavePalette::Fire => cycle(&[[255, 20, 0], [255, 120, 0], [255, 220, 0], [255, 90, 0]]),
-            WavePalette::Ocean => {
-                cycle(&[[0, 40, 255], [0, 170, 255], [0, 255, 200], [0, 110, 255]])
-            }
-            WavePalette::Candy => cycle(&[
+    /// The palette's colours, in the order the letters cycle through them.
+    pub fn color_list(self) -> Vec<Rgb<u8>> {
+        let colors: &[[u8; 3]] = match self {
+            // Blending these six gives the whole hue wheel.
+            WavePalette::Rainbow => &[
+                [255, 0, 0],
+                [255, 255, 0],
+                [0, 255, 0],
+                [0, 255, 255],
+                [0, 0, 255],
+                [255, 0, 255],
+            ],
+            WavePalette::Fire => &[[255, 20, 0], [255, 120, 0], [255, 220, 0], [255, 90, 0]],
+            WavePalette::Ocean => &[[0, 40, 255], [0, 170, 255], [0, 255, 200], [0, 110, 255]],
+            WavePalette::Candy => &[
                 [255, 60, 170],
                 [255, 170, 220],
                 [170, 90, 255],
                 [255, 255, 255],
-            ]),
-            WavePalette::Neon => {
-                cycle(&[[255, 0, 255], [0, 255, 255], [180, 255, 0], [255, 0, 120]])
-            }
-            WavePalette::Forest => {
-                cycle(&[[0, 180, 40], [140, 255, 0], [255, 200, 0], [0, 255, 120]])
-            }
+            ],
+            WavePalette::Neon => &[[255, 0, 255], [0, 255, 255], [180, 255, 0], [255, 0, 120]],
+            WavePalette::Forest => &[[0, 180, 40], [140, 255, 0], [255, 200, 0], [0, 255, 120]],
+        };
+        colors.iter().map(|rgb| Rgb(*rgb)).collect()
+    }
+
+    pub fn colors(self) -> WaveColors {
+        match self {
+            WavePalette::Rainbow => WaveColors::Rainbow,
+            palette => WaveColors::Cycle(palette.color_list()),
         }
     }
 }

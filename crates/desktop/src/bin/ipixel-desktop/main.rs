@@ -6,6 +6,7 @@ mod i18n;
 mod image_page;
 mod led_view;
 mod music_page;
+mod palette_editor;
 mod session;
 mod settings_page;
 mod state;

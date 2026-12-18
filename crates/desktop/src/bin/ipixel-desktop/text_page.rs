@@ -4,10 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use image::Rgb;
 use ipixel_desktop::content::{TextProgram, render_text, text_preview};
 use ipixel_desktop::media;
-use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette, sine_scroller};
+use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
 use ipixel_protocol::command::{Color, Command};
 use ipixel_protocol::text::TextEffect;
@@ -15,6 +14,7 @@ use ipixel_protocol::upload::UploadKind;
 
 use crate::i18n::{tr, tr_with};
 use crate::led_view::LedView;
+use crate::palette_editor::PaletteEditor;
 use crate::state::{SharedState, upload_target};
 use crate::widgets::{
     Debouncer, LIVE_DELAY, SendControls, color_button, color_from_rgba, combo_row, led_frame,
@@ -42,20 +42,6 @@ const EFFECT_LABELS: [&str; 10] = [
 ];
 /// Position of "Sine wave": our sine scroller, not one of the display's effects.
 const SINE_WAVE_INDEX: u32 = 9;
-/// Wave colour choices: the palettes of [`WavePalette::ALL`], then these two.
-const WAVE_COLOR_LABELS: [&str; 8] = [
-    "Rainbow",
-    "Fire",
-    "Ocean",
-    "Candy",
-    "Neon",
-    "Forest",
-    "Text colour",
-    "Text colour to second colour",
-];
-const TEXT_COLOR_INDEX: u32 = 6;
-const GRADIENT_INDEX: u32 = 7;
-const DEFAULT_SECOND_COLOR: Color = Color::new(0xFF, 0x30, 0xC0);
 
 struct TextControls {
     entry: adw::EntryRow,
@@ -65,9 +51,8 @@ struct TextControls {
     speed: adw::SpinRow,
     font: gtk::DropDown,
     bold: adw::SwitchRow,
-    wave_colors: adw::ComboRow,
-    second_color: gtk::ColorDialogButton,
-    second_color_row: adw::ActionRow,
+    palette: PaletteEditor,
+    palette_group: adw::PreferencesGroup,
     preview: LedView,
     renderer: RefCell<Option<(String, TextRenderer)>>,
 }
@@ -92,23 +77,8 @@ impl TextControls {
     }
 
     fn wave_options(&self) -> SineScrollerOptions {
-        let rgb = |color: Color| Rgb([color.red, color.green, color.blue]);
-        let text_color = rgb(color_from_rgba(&self.color.rgba()));
-        let selected = self.wave_colors.selected();
-        let colors = match selected {
-            TEXT_COLOR_INDEX => WaveColors::Cycle(vec![text_color]),
-            GRADIENT_INDEX => WaveColors::Cycle(vec![
-                text_color,
-                rgb(color_from_rgba(&self.second_color.rgba())),
-            ]),
-            _ => WavePalette::ALL
-                .get(usize::try_from(selected).unwrap_or(0))
-                .copied()
-                .unwrap_or(WavePalette::Rainbow)
-                .colors(),
-        };
         SineScrollerOptions {
-            colors,
+            colors: WaveColors::Cycle(self.palette.colors()),
             ..Default::default()
         }
     }
@@ -195,14 +165,14 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         .build();
     animation.add(&effect);
     animation.add(&speed);
-    let wave_color_labels = WAVE_COLOR_LABELS.map(tr);
-    let wave_colors = combo_row(tr("Wave colours"), &wave_color_labels, 0);
-    let second_color = color_button(DEFAULT_SECOND_COLOR);
-    let second_color_row = adw::ActionRow::builder().title(tr("Second colour")).build();
-    second_color_row.add_suffix(&second_color);
-    animation.add(&wave_colors);
-    animation.add(&second_color_row);
     column.append(&animation);
+    let palette = PaletteEditor::new();
+    let palette_group = adw::PreferencesGroup::builder()
+        .title(tr("Wave colours"))
+        .description(tr("Pick a palette, or change its colours to make your own"))
+        .build();
+    palette_group.add(&palette.widget);
+    column.append(&palette_group);
 
     let send = SendControls::new(tr("Show"));
     column.append(&send.container);
@@ -215,9 +185,8 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         speed,
         font,
         bold,
-        wave_colors,
-        second_color,
-        second_color_row,
+        palette,
+        palette_group,
         preview,
         renderer: RefCell::new(None),
     });
@@ -276,35 +245,15 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     }
     {
         let changed = Rc::clone(&changed);
-        controls
-            .wave_colors
-            .connect_selected_notify(move |_| changed());
+        controls.palette.connect_changed(move || changed());
     }
     {
-        let changed = Rc::clone(&changed);
-        controls
-            .second_color
-            .connect_rgba_notify(move |_| changed());
-    }
-    {
-        // Wave colours only matter for the sine wave, the second colour only for a gradient.
-        let controls_for_visibility = Rc::clone(&controls);
-        let update_visibility = move || {
-            let wave = controls_for_visibility.is_sine_wave();
-            controls_for_visibility.wave_colors.set_visible(wave);
-            controls_for_visibility.second_color_row.set_visible(
-                wave && controls_for_visibility.wave_colors.selected() == GRADIENT_INDEX,
-            );
-        };
-        update_visibility();
-        let update_on_effect = Rc::new(update_visibility);
-        let update_on_colors = Rc::clone(&update_on_effect);
-        controls
-            .effect
-            .connect_selected_notify(move |_| update_on_effect());
-        controls
-            .wave_colors
-            .connect_selected_notify(move |_| update_on_colors());
+        // Wave colours only matter for the sine wave.
+        let palette_group = controls.palette_group.clone();
+        palette_group.set_visible(controls.is_sine_wave());
+        controls.effect.connect_selected_notify(move |effect| {
+            palette_group.set_visible(effect.selected() == SINE_WAVE_INDEX);
+        });
     }
     {
         let refresh = Rc::clone(&refresh);

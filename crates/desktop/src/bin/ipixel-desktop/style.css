@@ -13,3 +13,7 @@
 .display-badge {
   font-feature-settings: "tnum";
 }
+
+.palette-swatch {
+  border-radius: 4px;
+}
