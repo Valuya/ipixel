@@ -25,7 +25,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         .build();
     column.append(&status);
 
-    let style = adw::SpinRow::with_range(1.0, LAST_CLOCK_STYLE, 1.0);
+    let style = adw::SpinRow::with_range(0.0, LAST_CLOCK_STYLE, 1.0);
     style.set_title(tr("Face"));
     style.set_value(1.0);
     let twenty_four_hours = adw::SwitchRow::builder()
