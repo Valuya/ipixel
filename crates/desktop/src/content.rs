@@ -5,11 +5,13 @@ use ipixel_protocol::ProtocolError;
 use ipixel_protocol::command::Color;
 use ipixel_protocol::panel::Panel;
 use ipixel_protocol::text::{
-    Glyph, GlyphFormat, HorizontalAlignment, TextColoring, TextEffect, TextStyle,
-    VerticalAlignment, encode_text,
+    GlyphFormat, HorizontalAlignment, PictureGlyph, TextCharacter, TextColoring, TextEffect,
+    TextStyle, VerticalAlignment, encode_text,
 };
 
 use crate::media::AnimationFrame;
+use crate::pixel_art::{SPRITE_SIZE, Sprite, TextPiece, split_pieces};
+use crate::sine_scroller::WaveColors;
 use crate::text_render::TextRenderer;
 use std::time::Duration;
 
@@ -21,10 +23,23 @@ pub struct TextProgram {
     pub background: Color,
     pub effect: TextEffect,
     pub speed: u8,
+    pub letter_colors: LetterColors,
 }
 
+/// How the letters of a text are coloured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LetterColors {
+    /// All in the text colour.
+    Plain,
+    /// Each letter takes the palette colour at its position, as in the sine wave.
+    Palette(WaveColors),
+}
+
+/// Columns per palette cycle along the text, as in the sine wave.
+const PALETTE_CYCLE_COLUMNS: f32 = 48.0;
+
 pub struct RenderedText {
-    pub glyphs: Vec<Glyph>,
+    pub glyphs: Vec<TextCharacter>,
     pub blob: Vec<u8>,
 }
 
@@ -34,18 +49,17 @@ pub fn render_text(
     panel: Panel,
     format: GlyphFormat,
 ) -> Result<RenderedText, ProtocolError> {
-    let glyphs = renderer.render(
-        &program.text,
-        panel.default_glyph_height,
-        program.color,
-        format,
-    );
+    let glyphs = text_characters(program, renderer, panel.default_glyph_height, format)?;
     let style = TextStyle {
         horizontal_alignment: HorizontalAlignment::Center,
         vertical_alignment: VerticalAlignment::Center,
         effect: program.effect,
         speed: program.speed,
-        coloring: TextColoring::Solid(program.color),
+        // In "white" mode the firmware keeps each letter's own colour; "solid" repaints them all.
+        coloring: match program.letter_colors {
+            LetterColors::Plain => TextColoring::Solid(program.color),
+            LetterColors::Palette(_) => TextColoring::White,
+        },
         background: program.background,
     };
     let border = panel.has_text_border.then(Default::default);
@@ -53,32 +67,79 @@ pub fn render_text(
     Ok(RenderedText { glyphs, blob })
 }
 
-/// The first screen of a text program: glyphs side by side, centred when they fit,
-/// starting at the left edge otherwise (where a scroll begins).
-pub fn text_preview(glyphs: &[Glyph], panel: Panel, background: Color) -> RgbImage {
-    let width = u32::from(panel.size.width);
-    let height = u32::from(panel.size.height);
-    let background_pixel = Rgb(background.to_bytes());
-    let mut preview = RgbImage::from_pixel(width, height, background_pixel);
-    let text_width: u32 = glyphs.iter().map(|glyph| u32::from(glyph.width)).sum();
-    let mut left = width.saturating_sub(text_width) / 2;
-    for glyph in glyphs {
-        let top = height.saturating_sub(u32::from(glyph.height)) / 2;
-        for (index, lit) in glyph.pixels.iter().enumerate() {
-            if !lit {
-                continue;
+/// The letters, coloured as chosen, with `:cool:` and friends as pictures.
+fn text_characters(
+    program: &TextProgram,
+    renderer: &TextRenderer,
+    cell_height: u8,
+    format: GlyphFormat,
+) -> Result<Vec<TextCharacter>, ProtocolError> {
+    let mut characters = Vec::new();
+    let mut left_column: u32 = 0;
+    for piece in split_pieces(&program.text) {
+        match piece {
+            TextPiece::Words(words) => {
+                for mut glyph in renderer.render(&words, cell_height, program.color, format) {
+                    if let LetterColors::Palette(colors) = &program.letter_colors {
+                        let middle = left_column as f32 + f32::from(glyph.width) / 2.0;
+                        let color = colors.color_at(middle / PALETTE_CYCLE_COLUMNS);
+                        glyph.color = Color::new(color.0[0], color.0[1], color.0[2]);
+                    }
+                    left_column += u32::from(glyph.width);
+                    characters.push(TextCharacter::Letter(glyph));
+                }
             }
-            let column = left + u32::try_from(index % usize::from(glyph.width)).unwrap_or(0);
-            let row = top + u32::try_from(index / usize::from(glyph.width)).unwrap_or(0);
-            if column < width && row < height {
-                preview.put_pixel(column, row, Rgb(glyph.color.to_bytes()));
+            TextPiece::Picture(sprite) => {
+                let picture = sprite_picture(sprite, cell_height, program.background)?;
+                left_column += u32::from(picture.size);
+                characters.push(TextCharacter::Picture(picture));
             }
-        }
-        left += u32::from(glyph.width);
-        if left >= width {
-            break;
         }
     }
+    Ok(characters)
+}
+
+/// The sprite centred in a square as tall as the letters, scaled up when there is room.
+fn sprite_picture(
+    sprite: Sprite,
+    size: u8,
+    background: Color,
+) -> Result<PictureGlyph, ProtocolError> {
+    let side = u32::from(size);
+    let scale = (side / SPRITE_SIZE).max(1);
+    let margin = side.saturating_sub(SPRITE_SIZE * scale) / 2;
+    let mut picture = RgbImage::from_pixel(side, side, Rgb(background.to_bytes()));
+    for (column, row, pixel) in picture.enumerate_pixels_mut() {
+        let (Some(sprite_column), Some(sprite_row)) =
+            (column.checked_sub(margin), row.checked_sub(margin))
+        else {
+            continue;
+        };
+        if let Some(color) = sprite.pixel(sprite_column / scale, sprite_row / scale) {
+            *pixel = color;
+        }
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(&picture)
+        .map_err(|_| ProtocolError::GlyphSizeMismatch)?;
+    let pixels = picture
+        .pixels()
+        .map(|pixel| Color::new(pixel.0[0], pixel.0[1], pixel.0[2]))
+        .collect();
+    Ok(PictureGlyph { size, pixels, jpeg })
+}
+
+const JPEG_QUALITY: u8 = 95;
+
+/// The first screen of a text program: characters side by side, centred when they fit.
+pub fn text_preview(glyphs: &[TextCharacter], panel: Panel, background: Color) -> RgbImage {
+    let width = u32::from(panel.size.width);
+    let height = u32::from(panel.size.height);
+    let strip = text_strip(glyphs, height, background);
+    let left = i64::from(width.saturating_sub(strip.width()) / 2);
+    let mut preview = RgbImage::from_pixel(width, height, Rgb(background.to_bytes()));
+    image::imageops::replace(&mut preview, &strip, left, 0);
     preview
 }
 
@@ -94,20 +155,24 @@ const BREATH_STEPS: u32 = 24;
 const REVEAL_STEPS: u32 = 24;
 
 /// The whole text side by side, one pixel per LED, on the background colour.
-fn text_strip(glyphs: &[Glyph], height: u32, background: Color) -> RgbImage {
-    let text_width: u32 = glyphs.iter().map(|glyph| u32::from(glyph.width)).sum();
+fn text_strip(glyphs: &[TextCharacter], height: u32, background: Color) -> RgbImage {
+    let text_width: u32 = glyphs.iter().map(|glyph| u32::from(glyph.width())).sum();
     let mut strip = RgbImage::from_pixel(text_width.max(1), height, Rgb(background.to_bytes()));
     let mut left = 0;
     for glyph in glyphs {
-        let top = height.saturating_sub(u32::from(glyph.height)) / 2;
-        for (index, lit) in glyph.pixels.iter().enumerate() {
-            let column = left + u32::try_from(index % usize::from(glyph.width)).unwrap_or(0);
-            let row = top + u32::try_from(index / usize::from(glyph.width)).unwrap_or(0);
-            if *lit && column < strip.width() && row < height {
-                strip.put_pixel(column, row, Rgb(glyph.color.to_bytes()));
+        let top = height.saturating_sub(u32::from(glyph.height())) / 2;
+        for row in 0..glyph.height() {
+            for column in 0..glyph.width() {
+                let Some(color) = glyph.pixel(column, row) else {
+                    continue;
+                };
+                let strip_row = top + u32::from(row);
+                if strip_row < height {
+                    strip.put_pixel(left + u32::from(column), strip_row, Rgb(color.to_bytes()));
+                }
             }
         }
-        left += u32::from(glyph.width);
+        left += u32::from(glyph.width());
     }
     strip
 }
@@ -129,7 +194,7 @@ fn place(
 /// The text as the display animates it, for the preview. Scrolling, blinking and breathing
 /// follow what the panel does; snowflakes and laser are approximations.
 pub fn text_preview_animation(
-    glyphs: &[Glyph],
+    glyphs: &[TextCharacter],
     panel: Panel,
     background: Color,
     effect: TextEffect,

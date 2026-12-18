@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use ipixel_desktop::content::{TextProgram, render_text, text_preview_animation};
+use ipixel_desktop::content::{LetterColors, TextProgram, render_text, text_preview_animation};
 use ipixel_desktop::media;
 use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
@@ -52,7 +52,7 @@ struct TextControls {
     font: gtk::DropDown,
     bold: adw::SwitchRow,
     palette: PaletteEditor,
-    palette_group: adw::PreferencesGroup,
+    use_palette: adw::SwitchRow,
     preview: LedView,
     renderer: RefCell<Option<(String, TextRenderer)>>,
 }
@@ -69,6 +69,11 @@ impl TextControls {
                 .copied()
                 .unwrap_or(TextEffect::Fixed),
             speed: self.speed.value().round().clamp(0.0, MAXIMUM_SPEED) as u8,
+            letter_colors: if self.use_palette.is_active() {
+                LetterColors::Palette(WaveColors::Cycle(self.palette.colors()))
+            } else {
+                LetterColors::Plain
+            },
         }
     }
 
@@ -144,9 +149,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
 
     let appearance = adw::PreferencesGroup::builder()
         .title(tr("Text"))
-        .description(tr(
-            "With the sine wave effect, :cool:, :heart:, :star: and :ghost: become pictures",
-        ))
+        .description(tr(":cool:, :heart:, :star: and :ghost: become pictures"))
         .build();
     appearance.add(&entry);
     appearance.add(&color_row);
@@ -168,9 +171,17 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     column.append(&animation);
     let palette = PaletteEditor::new();
     let palette_group = adw::PreferencesGroup::builder()
-        .title(tr("Wave colours"))
+        .title(tr("Colours"))
         .description(tr("Pick a palette, or change its colours to make your own"))
         .build();
+    let use_palette = adw::SwitchRow::builder()
+        .title(tr("Colour the letters with the palette"))
+        .subtitle(tr(
+            "Otherwise they all take the text colour; the sine wave always uses it",
+        ))
+        .active(true)
+        .build();
+    palette_group.add(&use_palette);
     palette_group.add(&palette.widget);
     column.append(&palette_group);
 
@@ -186,7 +197,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         font,
         bold,
         palette,
-        palette_group,
+        use_palette,
         preview,
         renderer: RefCell::new(None),
     });
@@ -248,12 +259,10 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         controls.palette.connect_changed(move || changed());
     }
     {
-        // Wave colours only matter for the sine wave.
-        let palette_group = controls.palette_group.clone();
-        palette_group.set_visible(controls.is_sine_wave());
-        controls.effect.connect_selected_notify(move |effect| {
-            palette_group.set_visible(effect.selected() == SINE_WAVE_INDEX);
-        });
+        let changed = Rc::clone(&changed);
+        controls
+            .use_palette
+            .connect_active_notify(move |_| changed());
     }
     {
         let refresh = Rc::clone(&refresh);

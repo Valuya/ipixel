@@ -133,7 +133,15 @@ const FRENCH: &[(&str, &str)] = &[
     ("Programs deleted", "Programmes effacés"),
     ("Programs", "Programmes"),
     ("Sine wave", "Vague sinus"),
-    ("Wave colours", "Couleurs de la vague"),
+    ("Colours", "Couleurs"),
+    (
+        "Colour the letters with the palette",
+        "Colorer les lettres avec la palette",
+    ),
+    (
+        "Otherwise they all take the text colour; the sine wave always uses it",
+        "Sinon elles prennent toutes la couleur du texte ; la vague sinus l’utilise toujours",
+    ),
     (
         "Pick a palette, or change its colours to make your own",
         "Choisis une palette, ou change ses couleurs pour créer la tienne",
@@ -197,8 +205,8 @@ const FRENCH: &[(&str, &str)] = &[
         "Ce que joue cet ordinateur anime l'égaliseur du display",
     ),
     (
-        "With the sine wave effect, :cool:, :heart:, :star: and :ghost: become pictures",
-        "Avec l'effet vague sinus, :cool:, :heart:, :star: et :ghost: deviennent des dessins",
+        ":cool:, :heart:, :star: and :ghost: become pictures",
+        ":cool:, :heart:, :star: et :ghost: deviennent des dessins",
     ),
 ];
 

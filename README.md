@@ -32,7 +32,12 @@ cargo run --release --bin ipixel -- cpu
 cargo run --release --bin ipixel -- music --style 2
 ```
 
-In scroller text, `:cool:`, `:heart:`, `:star:` and `:ghost:` are drawn as small pictures.
+In any text, `:cool:`, `:heart:`, `:star:` and `:ghost:` are drawn as small colour pictures
+(sent as the protocol's emoji blocks), and `text --colors` paints the letters with a palette:
+
+```sh
+cargo run --release --bin ipixel -- text "Hi :cool: :heart:" --colors rainbow
+```
 
 The music visualiser listens to what the computer plays through PipeWire (`pw-record`)
 and feeds 11 bands to the display's built-in equaliser.

@@ -102,6 +102,55 @@ pub struct Glyph {
     pub color: Color,
 }
 
+/// A small colour picture inside text, sent as a JPEG "emoji" block. It is square: as tall
+/// as the glyphs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PictureGlyph {
+    pub size: u8,
+    /// Row-major, `size × size` colours, for previews.
+    pub pixels: Vec<Color>,
+    /// The same picture as JPEG, what the display receives.
+    pub jpeg: Vec<u8>,
+}
+
+/// One element of a text: a letter drawn in one colour, or a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextCharacter {
+    Letter(Glyph),
+    Picture(PictureGlyph),
+}
+
+impl TextCharacter {
+    pub fn width(&self) -> u8 {
+        match self {
+            TextCharacter::Letter(glyph) => glyph.width,
+            TextCharacter::Picture(picture) => picture.size,
+        }
+    }
+
+    pub fn height(&self) -> u8 {
+        match self {
+            TextCharacter::Letter(glyph) => glyph.height,
+            TextCharacter::Picture(picture) => picture.size,
+        }
+    }
+
+    /// Colour of the pixel, `None` where nothing is drawn.
+    pub fn pixel(&self, column: u8, row: u8) -> Option<Color> {
+        let width = usize::from(self.width());
+        let index = usize::from(row) * width + usize::from(column);
+        match self {
+            TextCharacter::Letter(glyph) => glyph
+                .pixels
+                .get(index)
+                .copied()
+                .unwrap_or(false)
+                .then_some(glyph.color),
+            TextCharacter::Picture(picture) => picture.pixels.get(index).copied(),
+        }
+    }
+}
+
 /// How glyphs are encoded; it depends on the firmware version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphFormat {
@@ -135,11 +184,11 @@ const SIZE_CLASSES: [(u8, u8); 8] = [
 pub fn encode_text(
     style: &TextStyle,
     border: Option<TextBorder>,
-    glyphs: &[Glyph],
+    characters: &[TextCharacter],
     format: GlyphFormat,
 ) -> Result<Vec<u8>, ProtocolError> {
-    let glyph_count =
-        u16::try_from(glyphs.len()).map_err(|_| ProtocolError::FrameTooLong(glyphs.len()))?;
+    let glyph_count = u16::try_from(characters.len())
+        .map_err(|_| ProtocolError::FrameTooLong(characters.len()))?;
     let (coloring_mode, text_color) = match style.coloring {
         TextColoring::White => (0, Color::WHITE),
         TextColoring::Solid(color) => (1, color),
@@ -158,10 +207,38 @@ pub fn encode_text(
     if let Some(border) = border {
         blob.extend_from_slice(&[border.kind, border.speed, border.effect]);
     }
-    for glyph in glyphs {
-        encode_glyph(glyph, format, &mut blob)?;
+    for character in characters {
+        match character {
+            TextCharacter::Letter(glyph) => encode_glyph(glyph, format, &mut blob)?,
+            TextCharacter::Picture(picture) => encode_picture(picture, &mut blob)?,
+        }
     }
     Ok(blob)
+}
+
+/// `code  length (LE24)  JPEG`; the code depends on the picture height.
+fn encode_picture(picture: &PictureGlyph, blob: &mut Vec<u8>) -> Result<(), ProtocolError> {
+    let code = match picture.size {
+        16 => 8,
+        20 => 12,
+        24 => 11,
+        32 => 9,
+        64 => 10,
+        _ => {
+            return Err(ProtocolError::UnsupportedGlyphSize {
+                width: picture.size,
+                height: picture.size,
+            });
+        }
+    };
+    let length = u32::try_from(picture.jpeg.len())
+        .ok()
+        .filter(|length| *length < 1 << 24)
+        .ok_or(ProtocolError::FrameTooLong(picture.jpeg.len()))?;
+    blob.push(code);
+    blob.extend_from_slice(&length.to_le_bytes()[..3]);
+    blob.extend_from_slice(&picture.jpeg);
+    Ok(())
 }
 
 fn encode_glyph(
@@ -228,7 +305,13 @@ mod tests {
             pixels,
             color: Color::new(0xFF, 0, 0),
         };
-        let blob = encode_text(&style, None, &[glyph], GlyphFormat::Sized).expect("valid text");
+        let blob = encode_text(
+            &style,
+            None,
+            &[TextCharacter::Letter(glyph)],
+            GlyphFormat::Sized,
+        )
+        .expect("valid text");
         assert_eq!(
             &blob[..14],
             [
@@ -239,6 +322,18 @@ mod tests {
         assert_eq!(blob[20], 0b0000_0001);
         assert_eq!(blob[21], 0b1000_0000);
         assert_eq!(blob.len(), 20 + 16);
+    }
+
+    #[test]
+    fn picture_is_an_emoji_block() {
+        let picture = PictureGlyph {
+            size: 16,
+            pixels: vec![Color::BLACK; 256],
+            jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
+        };
+        let mut blob = Vec::new();
+        encode_picture(&picture, &mut blob).expect("supported size");
+        assert_eq!(blob, [8, 4, 0, 0, 0xFF, 0xD8, 0xFF, 0xD9]);
     }
 
     #[test]

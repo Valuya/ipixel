@@ -1,5 +1,6 @@
 //! `ipixel`: drive an iPixel Color LED display from the command line.
 
+use ipixel_desktop::content::{LetterColors, TextProgram, render_text};
 use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette};
 use ipixel_desktop::{cpu_gauge, media, music, text_render};
 
@@ -14,9 +15,7 @@ use ipixel_protocol::command::{
     Brightness, ClockStyle, Color, Command, EqualizerStyle, HourFormat, PowerState, Slot,
     TimerAction, Weekday, WeekdaySet,
 };
-use ipixel_protocol::text::{
-    HorizontalAlignment, TextColoring, TextEffect, TextStyle, VerticalAlignment, encode_text,
-};
+use ipixel_protocol::text::TextEffect;
 use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
 const SCAN_DURATION: Duration = Duration::from_secs(5);
@@ -75,6 +74,9 @@ enum Action {
         /// Text colour as RRGGBB.
         #[arg(long, default_value = "FFFFFF")]
         color: String,
+        /// Colour the letters with a palette (as for `sine --colors`) instead of one colour.
+        #[arg(long)]
+        colors: Option<String>,
         #[arg(long, value_enum, default_value_t = EffectArgument::ScrollLeft)]
         effect: EffectArgument,
         /// Animation speed (the app defaults to 80).
@@ -365,6 +367,7 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
         Action::Text {
             text,
             color,
+            colors,
             effect,
             speed,
             font,
@@ -375,19 +378,26 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
                 family: font,
                 bold: true,
             })?;
-            let format = client.glyph_format();
-            let glyphs = renderer.render(&text, panel.default_glyph_height, color, format);
-            let style = TextStyle {
-                horizontal_alignment: HorizontalAlignment::Center,
-                vertical_alignment: VerticalAlignment::Center,
+            let letter_colors = match colors {
+                Some(colors) => LetterColors::Palette(parse_wave_colors(&colors)?),
+                None => LetterColors::Plain,
+            };
+            let program = TextProgram {
+                text,
+                color,
+                background: Color::BLACK,
                 effect: effect.into(),
                 speed,
-                coloring: TextColoring::Solid(color),
-                background: Color::BLACK,
+                letter_colors,
             };
-            let border = panel.has_text_border.then(Default::default);
-            let blob = encode_text(&style, border, &glyphs, format)?;
-            upload(client, UploadKind::Text, &blob, placement.target()?).await?;
+            let rendered = render_text(&program, &renderer, panel, client.glyph_format())?;
+            upload(
+                client,
+                UploadKind::Text,
+                &rendered.blob,
+                placement.target()?,
+            )
+            .await?;
         }
         Action::Sine {
             text,
