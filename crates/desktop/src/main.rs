@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::{Parser, Subcommand, ValueEnum};
 use ipixel_bluetooth::{Bluetooth, DisplayAddress};
-use ipixel_client::{DisplayClient, UploadProgress, local_now};
+use ipixel_client::{DisplayClient, UploadControl, UploadProgress, local_now};
 use ipixel_protocol::command::{
     Brightness, ClockStyle, Color, Command, EqualizerStyle, HourFormat, PowerState, Slot,
     TimerAction, Weekday, WeekdaySet,
@@ -532,6 +532,7 @@ async fn upload(
     client
         .upload(kind, data, target, |progress: UploadProgress| {
             eprintln!("chunk {}/{}", progress.sent_chunks, progress.total_chunks);
+            UploadControl::Continue
         })
         .await?;
     Ok(())

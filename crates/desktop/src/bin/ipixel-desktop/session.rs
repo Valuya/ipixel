@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use ipixel_bluetooth::{Bluetooth, DisplayAddress};
-use ipixel_client::{DisplayClient, UploadProgress};
+use ipixel_client::{ClientResult, DisplayClient, UploadControl, UploadOutcome, UploadProgress};
 use ipixel_protocol::command::Command;
 use ipixel_protocol::panel::Panel;
 use ipixel_protocol::text::GlyphFormat;
@@ -23,6 +23,12 @@ pub enum Request {
         kind: UploadKind,
         data: Vec<u8>,
         target: UploadTarget,
+    },
+    /// Shows an animation now: its first frame at once (about a quarter of a second), then
+    /// the whole GIF (seconds), which replaces the still frame once complete.
+    ShowAnimation {
+        first_frame: Vec<u8>,
+        animation: Vec<u8>,
     },
 }
 
@@ -52,6 +58,12 @@ pub enum Event {
         kind: UploadKind,
         target: UploadTarget,
     },
+    /// The display shows a still preview while the whole animation is sent.
+    StillPreviewShown,
+    /// The animation runs on the display.
+    AnimationShown,
+    /// A newer change replaced the upload in progress.
+    UploadStopped,
     Failed(String),
 }
 
@@ -201,14 +213,64 @@ async fn run(mut requests: mpsc::UnboundedReceiver<Request>, events: async_chann
                     report(Event::Failed("not connected".to_owned())).await;
                     continue;
                 };
-                let progress_events = events.clone();
-                let outcome = connected
-                    .upload(kind, &data, target, move |progress| {
-                        let _ = progress_events.try_send(Event::UploadProgress(progress));
-                    })
-                    .await;
+                let outcome = upload_unless_superseded(
+                    connected,
+                    LiveUpload {
+                        kind,
+                        data: &data,
+                        target,
+                    },
+                    &mut requests,
+                    &mut backlog,
+                    &events,
+                )
+                .await;
                 match outcome {
-                    Ok(()) => report(Event::Uploaded { kind, target }).await,
+                    Ok(UploadOutcome::Completed) => report(Event::Uploaded { kind, target }).await,
+                    Ok(UploadOutcome::Stopped) => report(Event::UploadStopped).await,
+                    Err(error) => report(Event::Failed(error.to_string())).await,
+                }
+            }
+            Request::ShowAnimation {
+                first_frame,
+                animation,
+            } => {
+                let Some(connected) = &client else {
+                    report(Event::Failed("not connected".to_owned())).await;
+                    continue;
+                };
+                let still = LiveUpload {
+                    kind: UploadKind::Image,
+                    data: &first_frame,
+                    target: UploadTarget::Preview,
+                };
+                let whole = LiveUpload {
+                    kind: UploadKind::Animation,
+                    data: &animation,
+                    target: UploadTarget::Preview,
+                };
+                let mut outcome = upload_unless_superseded(
+                    connected,
+                    still,
+                    &mut requests,
+                    &mut backlog,
+                    &events,
+                )
+                .await;
+                if let Ok(UploadOutcome::Completed) = outcome {
+                    report(Event::StillPreviewShown).await;
+                    outcome = upload_unless_superseded(
+                        connected,
+                        whole,
+                        &mut requests,
+                        &mut backlog,
+                        &events,
+                    )
+                    .await;
+                }
+                match outcome {
+                    Ok(UploadOutcome::Completed) => report(Event::AnimationShown).await,
+                    Ok(UploadOutcome::Stopped) => report(Event::UploadStopped).await,
                     Err(error) => report(Event::Failed(error.to_string())).await,
                 }
             }
@@ -226,8 +288,43 @@ enum Superseded {
     EqualizerFrame,
 }
 
+struct LiveUpload<'data> {
+    kind: UploadKind,
+    data: &'data [u8],
+    target: UploadTarget,
+}
+
+/// Uploads, reporting progress; a live preview stops between chunks as soon as a newer
+/// one arrives (it goes to the backlog, to run next).
+async fn upload_unless_superseded(
+    client: &DisplayClient,
+    upload: LiveUpload<'_>,
+    requests: &mut mpsc::UnboundedReceiver<Request>,
+    backlog: &mut VecDeque<Request>,
+    events: &async_channel::Sender<Event>,
+) -> ClientResult<UploadOutcome> {
+    let stoppable = upload.target == UploadTarget::Preview;
+    client
+        .upload(upload.kind, upload.data, upload.target, |progress| {
+            let _ = events.try_send(Event::UploadProgress(progress));
+            while let Ok(newer) = requests.try_recv() {
+                backlog.push_back(newer);
+            }
+            let replaced = backlog
+                .iter()
+                .any(|waiting| superseded_kind(waiting) == Some(Superseded::LivePreview));
+            if stoppable && replaced {
+                UploadControl::Stop
+            } else {
+                UploadControl::Continue
+            }
+        })
+        .await
+}
+
 fn superseded_kind(request: &Request) -> Option<Superseded> {
     match request {
+        Request::ShowAnimation { .. } => Some(Superseded::LivePreview),
         Request::Upload {
             target: UploadTarget::Preview,
             ..

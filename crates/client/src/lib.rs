@@ -55,6 +55,21 @@ pub struct UploadProgress {
     pub total_chunks: usize,
 }
 
+/// What the progress callback wants next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadControl {
+    Continue,
+    /// Stop after this chunk: something newer replaces the upload.
+    Stop,
+}
+
+/// How an upload ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadOutcome {
+    Completed,
+    Stopped,
+}
+
 /// A connected display, after the handshake.
 pub struct DisplayClient {
     link: DisplayLink,
@@ -138,14 +153,15 @@ impl DisplayClient {
         self.write_frame(&command.to_frame()?).await
     }
 
-    /// Uploads an image, animation or text and waits for the display to confirm it.
+    /// Uploads an image, animation or text and waits for the display to confirm it. The
+    /// callback runs after every acknowledged chunk and may stop the upload there.
     pub async fn upload(
         &self,
         kind: UploadKind,
         data: &[u8],
         target: UploadTarget,
-        mut on_progress: impl FnMut(UploadProgress),
-    ) -> ClientResult<()> {
+        mut on_progress: impl FnMut(UploadProgress) -> UploadControl,
+    ) -> ClientResult<UploadOutcome> {
         if let UploadTarget::Stored(slot) = target {
             self.announce_slot(slot).await?;
         }
@@ -159,18 +175,21 @@ impl DisplayClient {
                 FOLLOWING_CHUNK_TIMEOUT
             };
             let status = self.send_chunk(frame, timeout).await?;
-            on_progress(UploadProgress {
+            let control = on_progress(UploadProgress {
                 sent_chunks: chunk_index + 1,
                 total_chunks,
             });
             if status == AcknowledgementStatus::Complete {
                 break;
             }
+            if control == UploadControl::Stop {
+                return Ok(UploadOutcome::Stopped);
+            }
         }
         if let UploadTarget::Stored(slot) = target {
             self.send(&Command::SelectPrograms(vec![slot])).await?;
         }
-        Ok(())
+        Ok(UploadOutcome::Completed)
     }
 
     pub async fn disconnect(&self) -> ClientResult<()> {

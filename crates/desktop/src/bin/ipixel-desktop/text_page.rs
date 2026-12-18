@@ -10,11 +10,12 @@ use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroll
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
 use ipixel_protocol::command::{Color, Command};
 use ipixel_protocol::text::TextEffect;
-use ipixel_protocol::upload::UploadKind;
+use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
 use crate::i18n::{tr, tr_with};
 use crate::led_view::LedView;
 use crate::palette_editor::PaletteEditor;
+use crate::session::Request;
 use crate::state::{SharedState, upload_target};
 use crate::widgets::{
     Debouncer, LIVE_DELAY, SendControls, color_button, color_from_rgba, combo_row, led_frame,
@@ -347,10 +348,21 @@ fn send_text(controls: &TextControls, state: &SharedState, store: bool, slot_num
                 display.panel.size,
                 controls.wave_options(),
             );
-            media::encode_animation(&frames)
+            let first_frame = frames
+                .first()
+                .map(|frame| frame.picture.as_raw().clone())
+                .unwrap_or_default();
+            media::encode_animation(&frames).map(|gif| (first_frame, gif))
         });
         match animation {
-            Some(Ok(gif)) => state.upload(UploadKind::Animation, gif, target),
+            // Shown now: a still frame at once, the animation once it is all there.
+            Some(Ok((first_frame, gif))) if target == UploadTarget::Preview => {
+                state.request(Request::ShowAnimation {
+                    first_frame,
+                    animation: gif,
+                });
+            }
+            Some(Ok((_, gif))) => state.upload(UploadKind::Animation, gif, target),
             Some(Err(error)) => {
                 state.toast(&tr_with("Animation failed: {0}", &[&format!("{error:#}")]))
             }

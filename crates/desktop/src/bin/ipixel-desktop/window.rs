@@ -25,6 +25,7 @@ struct Shell {
     display_label: gtk::Label,
     disconnect_button: gtk::Button,
     progress: gtk::ProgressBar,
+    preview_badge: gtk::Label,
     connection: ConnectionScreen,
 }
 
@@ -125,6 +126,14 @@ fn build_shell(
         .css_classes(["osd"])
         .visible(false)
         .build();
+    // Shown while the display holds a still preview and the full animation is on its way.
+    let preview_badge = gtk::Label::builder()
+        .label(tr("Preview: the full animation is being sent"))
+        .css_classes(["caption", "accent"])
+        .margin_top(4)
+        .margin_bottom(4)
+        .visible(false)
+        .build();
 
     let connection = build_connection_screen(state);
     let screens = gtk::Stack::builder()
@@ -136,6 +145,7 @@ fn build_shell(
 
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&progress);
+    content.append(&preview_badge);
     content.append(&screens);
     toasts.set_child(Some(&content));
 
@@ -169,6 +179,7 @@ fn build_shell(
         display_label,
         disconnect_button,
         progress,
+        preview_badge,
         connection,
     }
 }
@@ -332,8 +343,18 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
             shell.progress.set_fraction(fraction);
             shell.progress.set_visible(fraction < 1.0);
         }
+        Event::StillPreviewShown => shell.preview_badge.set_visible(true),
+        Event::AnimationShown => {
+            shell.progress.set_visible(false);
+            shell.preview_badge.set_visible(false);
+        }
+        Event::UploadStopped => {
+            // A newer change follows at once: its own progress replaces this one.
+            shell.preview_badge.set_visible(false);
+        }
         Event::Uploaded { kind, target } => {
             shell.progress.set_visible(false);
+            shell.preview_badge.set_visible(false);
             // Live previews happen all the time: only stored programs deserve a toast.
             if let UploadTarget::Stored(slot) = target {
                 let what = match kind {
@@ -349,6 +370,7 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
         }
         Event::Failed(message) => {
             shell.progress.set_visible(false);
+            shell.preview_badge.set_visible(false);
             connection.spinner.set_visible(false);
             connection.scan_button.set_sensitive(true);
             state.toast(&message);
