@@ -20,6 +20,18 @@ The protocol was read from the official Android app; it is documented in
 | `ipixel-client` | Handshake, commands, uploads paced by the display's acknowledgements. |
 | `ipixel-desktop` | Picture fitting, text rendering, sine scroller, CPU gauge, music analysis, the app and the CLI. |
 
+## Install
+
+```sh
+cargo install --path crates/desktop --locked
+install -Dm644 data/be.valuya.IPixel.svg ~/.local/share/icons/hicolor/scalable/apps/be.valuya.IPixel.svg
+sed "s|^Exec=ipixel-desktop|Exec=$HOME/.cargo/bin/ipixel-desktop|" data/be.valuya.IPixel.desktop \
+  > ~/.local/share/applications/be.valuya.IPixel.desktop
+```
+
+This puts `ipixel` and `ipixel-desktop` in `~/.cargo/bin` and adds iPixel to the desktop
+applications menu.
+
 ## Use
 
 ```sh

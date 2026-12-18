@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=iPixel
+Comment=Drive an iPixel Color LED display over Bluetooth
+Comment[fr]=Piloter un afficheur LED iPixel Color en Bluetooth
+Exec=ipixel-desktop
+Icon=be.valuya.IPixel
+Terminal=false
+Categories=Utility;GTK;
+Keywords=LED;display;Bluetooth;iPixel;
+StartupNotify=true
