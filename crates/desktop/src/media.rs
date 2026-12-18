@@ -14,7 +14,6 @@ use ipixel_protocol::panel::PanelSize;
 /// Browsers clamp shorter GIF delays the same way.
 const MINIMUM_FRAME_DURATION: Duration = Duration::from_millis(20);
 /// 1 (best) to 30 (fastest) quantisation speed of the GIF encoder.
-const GIF_ENCODING_SPEED: i32 = 10;
 /// 256 colours × RGB: the only palette size the firmware decodes.
 const FULL_PALETTE_LENGTH: usize = 256 * 3;
 
@@ -119,42 +118,90 @@ pub fn encode_animation(frames: &[AnimationFrame]) -> anyhow::Result<Vec<u8>> {
     let first = frames.first().context("no frame to encode")?;
     let width = u16::try_from(first.picture.width()).context("panel too wide")?;
     let height = u16::try_from(first.picture.height()).context("panel too high")?;
-    let mut indexed_frames: Vec<gif::Frame<'static>> = frames
-        .iter()
-        .map(|frame| {
-            let mut indexed = gif::Frame::from_rgb_speed(
-                width,
-                height,
-                frame.picture.as_raw(),
-                GIF_ENCODING_SPEED,
-            );
-            let mut palette = indexed.palette.take().unwrap_or_default();
-            palette.resize(FULL_PALETTE_LENGTH, 0);
-            indexed.palette = Some(palette);
-            indexed.delay = gif_delay(frame.duration);
-            indexed.dispose = gif::DisposalMethod::Any;
-            indexed.transparent = None;
-            indexed
-        })
-        .collect();
-    // The first frame's palette becomes the global one; later frames keep a local palette
-    // unless theirs is identical.
-    let global_palette = indexed_frames[0].palette.take().unwrap_or_default();
-    for indexed in indexed_frames.iter_mut().skip(1) {
-        if indexed.palette.as_deref() == Some(global_palette.as_slice()) {
-            indexed.palette = None;
-        }
-    }
+    // One palette for the whole animation, so no frame needs a local one: local palettes
+    // (768 bytes each) made most of the file, and the upload is about 15 KB/s.
+    let palette = SharedPalette::for_frames(frames);
     let mut output = Vec::new();
     {
-        let mut encoder = gif::Encoder::new(&mut output, width, height, &global_palette)?;
+        let mut encoder = gif::Encoder::new(&mut output, width, height, &palette.rgb)?;
         encoder.set_repeat(gif::Repeat::Infinite)?;
-        for indexed in &indexed_frames {
-            encoder.write_frame(indexed)?;
+        for frame in frames {
+            let indexes: Vec<u8> = frame
+                .picture
+                .pixels()
+                .map(|pixel| palette.index_of(pixel.0))
+                .collect();
+            let mut indexed = gif::Frame::from_indexed_pixels(width, height, indexes, None);
+            indexed.delay = gif_delay(frame.duration);
+            indexed.dispose = gif::DisposalMethod::Any;
+            encoder.write_frame(&indexed)?;
         }
     }
     Ok(output)
 }
+
+/// A full 256-colour palette covering every frame: exact when the animation has at most
+/// 256 colours, quantised otherwise.
+struct SharedPalette {
+    rgb: Vec<u8>,
+    exact: std::collections::HashMap<[u8; 3], u8>,
+    quantizer: Option<color_quant::NeuQuant>,
+}
+
+impl SharedPalette {
+    fn for_frames(frames: &[AnimationFrame]) -> Self {
+        let mut exact = std::collections::HashMap::new();
+        let mut rgb = Vec::with_capacity(FULL_PALETTE_LENGTH);
+        let mut fits = true;
+        'frames: for frame in frames {
+            for pixel in frame.picture.pixels() {
+                if exact.contains_key(&pixel.0) {
+                    continue;
+                }
+                let Ok(index) = u8::try_from(exact.len()) else {
+                    fits = false;
+                    break 'frames;
+                };
+                exact.insert(pixel.0, index);
+                rgb.extend_from_slice(&pixel.0);
+            }
+        }
+        if fits {
+            rgb.resize(FULL_PALETTE_LENGTH, 0);
+            return Self {
+                rgb,
+                exact,
+                quantizer: None,
+            };
+        }
+        let rgba: Vec<u8> = frames
+            .iter()
+            .flat_map(|frame| frame.picture.pixels())
+            .flat_map(|pixel| [pixel.0[0], pixel.0[1], pixel.0[2], 255])
+            .collect();
+        let quantizer = color_quant::NeuQuant::new(QUANTIZER_SAMPLE_FACTOR, 256, &rgba);
+        let mut rgb = quantizer.color_map_rgb();
+        rgb.resize(FULL_PALETTE_LENGTH, 0);
+        Self {
+            rgb,
+            exact: std::collections::HashMap::new(),
+            quantizer: Some(quantizer),
+        }
+    }
+
+    fn index_of(&self, color: [u8; 3]) -> u8 {
+        match &self.quantizer {
+            Some(quantizer) => {
+                let index = quantizer.index_of(&[color[0], color[1], color[2], 255]);
+                u8::try_from(index).unwrap_or(0)
+            }
+            None => self.exact.get(&color).copied().unwrap_or(0),
+        }
+    }
+}
+
+/// NeuQuant samples one pixel in this many; 10 is its usual quality/speed balance.
+const QUANTIZER_SAMPLE_FACTOR: i32 = 10;
 
 /// GIF delays count hundredths of a second.
 fn gif_delay(duration: Duration) -> u16 {
