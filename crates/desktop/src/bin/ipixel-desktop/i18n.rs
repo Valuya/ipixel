@@ -206,8 +206,8 @@ const FRENCH: &[(&str, &str)] = &[
         "Ce que joue cet ordinateur anime l'égaliseur du display",
     ),
     (
-        ":cool:, :heart:, :star: and :ghost: become pictures",
-        ":cool:, :heart:, :star: et :ghost: deviennent des dessins",
+        "😎 ❤️ ⭐ 👻 are drawn as pictures; :cool:, :heart:, :star: and :ghost: turn into them",
+        "😎 ❤️ ⭐ 👻 sont dessinés en images ; :cool:, :heart:, :star: et :ghost: deviennent ces emojis",
     ),
 ];
 

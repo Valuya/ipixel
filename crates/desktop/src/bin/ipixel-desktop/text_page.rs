@@ -6,6 +6,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use ipixel_desktop::content::{LetterColors, TextProgram, render_text, text_preview_animation};
 use ipixel_desktop::media;
+use ipixel_desktop::pixel_art::replace_shortcodes;
 use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
 use ipixel_protocol::command::{Color, Command};
@@ -22,7 +23,7 @@ use crate::widgets::{
     page_column,
 };
 
-const DEFAULT_TEXT: &str = "Hello :cool:";
+const DEFAULT_TEXT: &str = "Hello 😎";
 const DEFAULT_FONT_FAMILY: &str = "DejaVu Sans";
 const DEFAULT_COLOR: Color = Color::new(0x00, 0xC8, 0xFF);
 const DEFAULT_SPEED: f64 = 80.0;
@@ -150,7 +151,9 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
 
     let appearance = adw::PreferencesGroup::builder()
         .title(tr("Text"))
-        .description(tr(":cool:, :heart:, :star: and :ghost: become pictures"))
+        .description(tr(
+            "😎 ❤️ ⭐ 👻 are drawn as pictures; :cool:, :heart:, :star: and :ghost: turn into them",
+        ))
         .build();
     appearance.add(&entry);
     appearance.add(&color_row);
@@ -228,7 +231,20 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     };
     {
         let changed = Rc::clone(&changed);
-        controls.entry.connect_changed(move |_| changed());
+        controls.entry.connect_changed(move |entry| {
+            // Shortcodes turn into their emoji as soon as they are typed.
+            let text = entry.text();
+            let replaced = replace_shortcodes(&text);
+            if replaced != text.as_str() {
+                let removed = text.chars().count() - replaced.chars().count();
+                let cursor = usize::try_from(entry.position()).unwrap_or(0);
+                entry.set_text(&replaced);
+                // Setting the text runs this handler again, which refreshes.
+                entry.set_position(i32::try_from(cursor.saturating_sub(removed)).unwrap_or(-1));
+                return;
+            }
+            changed();
+        });
     }
     {
         let changed = Rc::clone(&changed);

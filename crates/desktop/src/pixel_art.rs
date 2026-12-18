@@ -130,32 +130,54 @@ pub enum TextPiece {
     Picture(Sprite),
 }
 
-/// Splits `text` on `:shortcode:` markers; unknown markers stay as words.
+/// Variation selector that asks for the colour form of an emoji (as in "❤️").
+const EMOJI_PRESENTATION: char = '\u{FE0F}';
+
+impl Sprite {
+    /// The emoji the sprite stands for, as typed or shown in the app.
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Sprite::CoolFace => "😎",
+            Sprite::Heart => "\u{2764}\u{FE0F}",
+            Sprite::Star => "⭐",
+            Sprite::Ghost => "👻",
+        }
+    }
+
+    fn from_emoji_character(character: char) -> Option<Sprite> {
+        Self::ALL
+            .into_iter()
+            .find(|sprite| sprite.emoji().starts_with(character))
+    }
+}
+
+/// The text with every known `:shortcode:` replaced by its emoji; unknown ones stay.
+pub fn replace_shortcodes(text: &str) -> String {
+    let mut replaced = text.to_owned();
+    for sprite in Sprite::ALL {
+        replaced = replaced.replace(&format!(":{}:", sprite.shortcode()), sprite.emoji());
+    }
+    replaced
+}
+
+/// Splits `text` on the emojis and `:shortcode:` markers of the sprites; the rest stays
+/// as words.
 pub fn split_pieces(text: &str) -> Vec<TextPiece> {
     let mut pieces = Vec::new();
     let mut words = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(':') {
-        let after = &rest[start + 1..];
-        let sprite = after
-            .find(':')
-            .and_then(|end| Sprite::from_shortcode(&after[..end]).map(|sprite| (sprite, end)));
-        match sprite {
-            Some((sprite, end)) => {
-                words.push_str(&rest[..start]);
-                if !words.is_empty() {
-                    pieces.push(TextPiece::Words(std::mem::take(&mut words)));
-                }
-                pieces.push(TextPiece::Picture(sprite));
-                rest = &after[end + 1..];
-            }
-            None => {
-                words.push_str(&rest[..=start]);
-                rest = after;
-            }
+    let replaced = replace_shortcodes(text);
+    let mut characters = replaced.chars().peekable();
+    while let Some(character) = characters.next() {
+        let Some(sprite) = Sprite::from_emoji_character(character) else {
+            words.push(character);
+            continue;
+        };
+        characters.next_if_eq(&EMOJI_PRESENTATION);
+        if !words.is_empty() {
+            pieces.push(TextPiece::Words(std::mem::take(&mut words)));
         }
+        pieces.push(TextPiece::Picture(sprite));
     }
-    words.push_str(rest);
     if !words.is_empty() {
         pieces.push(TextPiece::Words(words));
     }
@@ -191,5 +213,22 @@ mod tests {
                 TextPiece::Picture(Sprite::Heart),
             ]
         );
+    }
+
+    #[test]
+    fn emojis_become_pictures_with_or_without_variation_selector() {
+        assert_eq!(
+            split_pieces("a😎\u{2764}\u{FE0F}\u{2764}⭐👻b"),
+            vec![
+                TextPiece::Words("a".to_owned()),
+                TextPiece::Picture(Sprite::CoolFace),
+                TextPiece::Picture(Sprite::Heart),
+                TextPiece::Picture(Sprite::Heart),
+                TextPiece::Picture(Sprite::Star),
+                TextPiece::Picture(Sprite::Ghost),
+                TextPiece::Words("b".to_owned()),
+            ]
+        );
+        assert_eq!(replace_shortcodes(":cool: :nope:"), "😎 :nope:");
     }
 }
