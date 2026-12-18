@@ -182,6 +182,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Stored programs", "Programmes enregistrés"),
     ("Stretch", "Étirer"),
     ("Style", "Style"),
+    ("Style {0}", "Style {0}"),
     ("Text colour", "Couleur du texte"),
     ("Text", "Texte"),
     (
