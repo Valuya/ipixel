@@ -136,6 +136,12 @@ enum Action {
         #[arg(long)]
         off: bool,
     },
+    /// Shows each built-in equaliser style in turn with a moving test signal.
+    EqualizerDemo {
+        /// Seconds per style.
+        #[arg(long, default_value_t = 6)]
+        seconds: u64,
+    },
     /// Music visualiser: what the computer plays, on the built-in equaliser.
     Music {
         /// Equaliser style, 0 to 4.
@@ -461,6 +467,25 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
                     minute,
                 })
                 .await?;
+        }
+        Action::EqualizerDemo { seconds } => {
+            const FRAME_INTERVAL: Duration = Duration::from_millis(50);
+            let frames_per_style = seconds * 1000 / FRAME_INTERVAL.as_millis() as u64;
+            for style_number in 0..=EqualizerStyle::MAXIMUM {
+                eprintln!("style {style_number}");
+                let style = EqualizerStyle::new(style_number)?;
+                for step in 0..frames_per_style {
+                    let mut levels = [0u8; ipixel_protocol::command::EQUALIZER_BAND_COUNT];
+                    // Low bands loud, high bands quiet, all breathing: easy to tell apart.
+                    for (band, level) in levels.iter_mut().enumerate() {
+                        let slope = 15.0 - band as f32 * 1.2;
+                        let breathing = 0.6 + 0.4 * (step as f32 * 0.25 + band as f32 * 0.5).sin();
+                        *level = (slope * breathing).round().clamp(1.0, 15.0) as u8;
+                    }
+                    client.send(&Command::Equalizer { style, levels }).await?;
+                    tokio::time::sleep(FRAME_INTERVAL).await;
+                }
+            }
         }
         Action::Music { style } => {
             let style = EqualizerStyle::new(style)?;

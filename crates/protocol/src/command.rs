@@ -183,7 +183,7 @@ impl FromIterator<Weekday> for WeekdaySet {
 }
 
 /// Visual style of the built-in music equaliser, 0 to 4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EqualizerStyle(u8);
 
 impl EqualizerStyle {
@@ -198,6 +198,10 @@ impl EqualizerStyle {
             });
         }
         Ok(Self(number))
+    }
+
+    pub fn number(self) -> u8 {
+        self.0
     }
 }
 

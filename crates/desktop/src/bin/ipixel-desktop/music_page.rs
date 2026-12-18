@@ -6,12 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
 use gtk::glib;
-use image::{Rgb, RgbImage};
+use ipixel_desktop::equalizer_preview::equalizer_picture;
 use ipixel_desktop::music::{BandAnalyzer, SystemAudio};
-use ipixel_desktop::sine_scroller::rainbow;
-use ipixel_protocol::command::{
-    Command, EQUALIZER_BAND_COUNT, EQUALIZER_MAXIMUM_LEVEL, EqualizerStyle,
-};
+use ipixel_protocol::command::{Command, EQUALIZER_BAND_COUNT, EqualizerStyle};
 use ipixel_protocol::panel::PanelSize;
 
 use crate::i18n::{tr, tr_with};
@@ -42,7 +39,11 @@ impl Drop for Listener {
 pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     let (page, column) = page_column();
     let preview = LedView::new();
-    preview.show(equalizer_picture(&[0; EQUALIZER_BAND_COUNT], DEFAULT_PANEL));
+    preview.show(equalizer_picture(
+        &[0; EQUALIZER_BAND_COUNT],
+        EqualizerStyle::default(),
+        DEFAULT_PANEL,
+    ));
     column.append(&led_frame(&preview));
 
     let listen = adw::SwitchRow::builder()
@@ -89,9 +90,11 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
                 let panel = state
                     .display()
                     .map_or(DEFAULT_PANEL, |display| display.panel.size);
-                preview.show(equalizer_picture(&levels, panel));
-                let style_number = style.value().round() as u8;
-                if let (Some(_), Ok(style)) = (state.display(), EqualizerStyle::new(style_number)) {
+                let Ok(style) = EqualizerStyle::new(style.value().round() as u8) else {
+                    continue;
+                };
+                preview.show(equalizer_picture(&levels, style, panel));
+                if state.display().is_some() {
                     state.request(Request::Send(Command::Equalizer { style, levels }));
                 }
             }
@@ -122,26 +125,4 @@ fn listen_to_audio(
         }
     }
     Ok(())
-}
-
-/// The bars as the display draws them, roughly, for the preview.
-fn equalizer_picture(levels: &Levels, panel: PanelSize) -> RgbImage {
-    let width = u32::from(panel.width);
-    let height = u32::from(panel.height);
-    let band_width = (width / EQUALIZER_BAND_COUNT as u32).max(1);
-    let left_margin = (width - band_width * EQUALIZER_BAND_COUNT as u32) / 2;
-    let mut picture = RgbImage::new(width, height);
-    for (band, level) in levels.iter().enumerate() {
-        let lit_rows = (u32::from(*level) * height)
-            .div_ceil(u32::from(EQUALIZER_MAXIMUM_LEVEL))
-            .min(height);
-        let color: Rgb<u8> = rainbow(band as f32 / EQUALIZER_BAND_COUNT as f32);
-        let left = left_margin + band as u32 * band_width;
-        for column in left..left + band_width.saturating_sub(1) {
-            for row in height - lit_rows..height {
-                picture.put_pixel(column, row, color);
-            }
-        }
-    }
-    picture
 }
