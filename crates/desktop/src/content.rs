@@ -10,7 +10,7 @@ use ipixel_protocol::text::{
 };
 
 use crate::media::AnimationFrame;
-use crate::pixel_art::{SPRITE_SIZE, Sprite, TextPiece, split_pieces};
+use crate::pixel_art::{Picture, TextPiece, split_pieces};
 use crate::sine_scroller::WaveColors;
 use crate::text_render::TextRenderer;
 use std::time::Duration;
@@ -89,45 +89,53 @@ fn text_characters(
                     characters.push(TextCharacter::Letter(glyph));
                 }
             }
-            TextPiece::Picture(sprite) => {
-                let picture = sprite_picture(sprite, cell_height, program.background)?;
-                left_column += u32::from(picture.size);
-                characters.push(TextCharacter::Picture(picture));
+            TextPiece::Picture(picture) => {
+                let Some(glyph) = picture_glyph(&picture, cell_height, program.background)? else {
+                    continue;
+                };
+                left_column += u32::from(glyph.size);
+                characters.push(TextCharacter::Picture(glyph));
             }
         }
     }
     Ok(characters)
 }
 
-/// The sprite centred in a square as tall as the letters, scaled up when there is room.
-fn sprite_picture(
-    sprite: Sprite,
+/// The picture in a square as tall as the letters, on the background colour; `None` when
+/// the emoji cannot be drawn. Other emojis keep a one-LED margin so they do not touch.
+fn picture_glyph(
+    picture: &Picture,
     size: u8,
     background: Color,
-) -> Result<PictureGlyph, ProtocolError> {
+) -> Result<Option<PictureGlyph>, ProtocolError> {
     let side = u32::from(size);
-    let scale = (side / SPRITE_SIZE).max(1);
-    let margin = side.saturating_sub(SPRITE_SIZE * scale) / 2;
-    let mut picture = RgbImage::from_pixel(side, side, Rgb(background.to_bytes()));
-    for (column, row, pixel) in picture.enumerate_pixels_mut() {
-        let (Some(sprite_column), Some(sprite_row)) =
-            (column.checked_sub(margin), row.checked_sub(margin))
-        else {
-            continue;
-        };
-        if let Some(color) = sprite.pixel(sprite_column / scale, sprite_row / scale) {
-            *pixel = color;
+    let inner = match picture {
+        Picture::Sprite(_) => side,
+        Picture::Emoji(_) => side.saturating_sub(2).max(1),
+    };
+    let Some(drawn) = picture.image(inner) else {
+        return Ok(None);
+    };
+    let mut square = RgbImage::from_pixel(side, side, Rgb(background.to_bytes()));
+    let offset = (side - inner) / 2;
+    for (column, row, pixel) in drawn.enumerate_pixels() {
+        if pixel.0[3] > 0 {
+            square.put_pixel(
+                column + offset,
+                row + offset,
+                Rgb([pixel.0[0], pixel.0[1], pixel.0[2]]),
+            );
         }
     }
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-        .encode_image(&picture)
+        .encode_image(&square)
         .map_err(|_| ProtocolError::GlyphSizeMismatch)?;
-    let pixels = picture
+    let pixels = square
         .pixels()
         .map(|pixel| Color::new(pixel.0[0], pixel.0[1], pixel.0[2]))
         .collect();
-    Ok(PictureGlyph { size, pixels, jpeg })
+    Ok(Some(PictureGlyph { size, pixels, jpeg }))
 }
 
 const JPEG_QUALITY: u8 = 95;

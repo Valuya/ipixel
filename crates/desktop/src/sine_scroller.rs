@@ -10,7 +10,7 @@ use ipixel_protocol::panel::PanelSize;
 use ipixel_protocol::text::{Glyph, GlyphFormat};
 
 use crate::media::AnimationFrame;
-use crate::pixel_art::{SPRITE_SIZE, Sprite, TextPiece, split_pieces};
+use crate::pixel_art::{Picture, SPRITE_SIZE, TextPiece, split_pieces};
 use crate::text_render::TextRenderer;
 
 #[derive(Debug, Clone)]
@@ -80,7 +80,7 @@ impl PictureStrip {
                         strip.push_glyph(glyph);
                     }
                 }
-                TextPiece::Picture(sprite) => strip.push_sprite(sprite),
+                TextPiece::Picture(picture) => strip.push_picture(&picture),
             }
         }
         strip
@@ -103,17 +103,28 @@ impl PictureStrip {
         }
     }
 
-    fn push_sprite(&mut self, sprite: Sprite) {
-        let top = i64::from(self.height.saturating_sub(SPRITE_SIZE) / 2);
+    fn push_picture(&mut self, picture: &Picture) {
+        // Sprites keep their drawn size; other emojis fill the text height.
+        let size = match picture {
+            Picture::Sprite(_) => SPRITE_SIZE,
+            Picture::Emoji(_) => self.height.saturating_sub(2).max(SPRITE_SIZE),
+        };
+        let Some(image) = picture.image(size) else {
+            return;
+        };
+        let top = i64::from(self.height.saturating_sub(size) / 2);
         self.columns
             .push(vec![StripPixel::Dark; self.height as usize]);
-        for column in 0..SPRITE_SIZE {
+        for column in 0..size {
             let pixels = (0..i64::from(self.height))
                 .map(|row| {
                     u32::try_from(row - top)
                         .ok()
-                        .and_then(|sprite_row| sprite.pixel(column, sprite_row))
-                        .map_or(StripPixel::Dark, StripPixel::Painted)
+                        .and_then(|image_row| image.get_pixel_checked(column, image_row))
+                        .filter(|pixel| pixel.0[3] > 0)
+                        .map_or(StripPixel::Dark, |pixel| {
+                            StripPixel::Painted(Rgb([pixel.0[0], pixel.0[1], pixel.0[2]]))
+                        })
                 })
                 .collect();
             self.columns.push(pixels);

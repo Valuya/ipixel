@@ -2,6 +2,7 @@
 
 pub mod content;
 pub mod cpu_gauge;
+pub mod emoji;
 pub mod equalizer_preview;
 pub mod media;
 pub mod music;

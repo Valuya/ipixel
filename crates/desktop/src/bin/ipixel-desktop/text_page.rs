@@ -16,6 +16,7 @@ use ipixel_protocol::upload::{UploadKind, UploadTarget};
 use crate::i18n::{tr, tr_with};
 use crate::led_view::LedView;
 use crate::palette_editor::PaletteEditor;
+use crate::saved_message;
 use crate::session::Request;
 use crate::state::{SharedState, upload_target};
 use crate::widgets::{
@@ -130,7 +131,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
 
     let entry = adw::EntryRow::builder()
         .title(tr("Text"))
-        .text(DEFAULT_TEXT)
+        .text(saved_message::load().unwrap_or_else(|| DEFAULT_TEXT.to_owned()))
         .build();
     let color = color_button(DEFAULT_COLOR);
     let color_row = adw::ActionRow::builder().title(tr("Text colour")).build();
@@ -243,6 +244,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
                 entry.set_position(i32::try_from(cursor.saturating_sub(removed)).unwrap_or(-1));
                 return;
             }
+            saved_message::save(&text);
             changed();
         });
     }

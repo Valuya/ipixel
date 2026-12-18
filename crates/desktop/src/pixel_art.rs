@@ -1,7 +1,11 @@
 //! Small hand-drawn pictures that ride along with text: `:cool:`, `:heart:`, `:star:`,
 //! `:ghost:` in a scroller text become these sprites.
 
-use image::Rgb;
+use image::{Rgb, Rgba, RgbaImage};
+
+use crate::emoji::{
+    EMOJI_PRESENTATION, ZERO_WIDTH_JOINER, emoji_picture, extends_emoji, starts_emoji,
+};
 
 /// Sprites are square, this many pixels a side.
 pub const SPRITE_SIZE: u32 = 11;
@@ -123,15 +127,50 @@ fn symbol_color(symbol: u8) -> Option<Rgb<u8>> {
     }
 }
 
-/// A piece of scroller text: plain words, or a sprite named by its shortcode.
+/// A picture inside a text: one of our hand-drawn sprites, or any other emoji.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picture {
+    Sprite(Sprite),
+    /// The emoji's characters, variation selectors and joiners included.
+    Emoji(String),
+}
+
+impl Picture {
+    /// The picture in a `size` × `size` square, transparent where nothing is drawn. Our
+    /// sprites are scaled by whole steps; `None` when the emoji cannot be drawn.
+    pub fn image(&self, size: u32) -> Option<RgbaImage> {
+        match self {
+            Picture::Sprite(sprite) => Some(sprite.image(size)),
+            Picture::Emoji(emoji) => emoji_picture(emoji, size),
+        }
+    }
+}
+
+impl Sprite {
+    fn image(self, size: u32) -> RgbaImage {
+        let scale = (size / SPRITE_SIZE).max(1);
+        let margin = size.saturating_sub(SPRITE_SIZE * scale) / 2;
+        let mut image = RgbaImage::new(size, size);
+        for (column, row, pixel) in image.enumerate_pixels_mut() {
+            let (Some(sprite_column), Some(sprite_row)) =
+                (column.checked_sub(margin), row.checked_sub(margin))
+            else {
+                continue;
+            };
+            if let Some(color) = self.pixel(sprite_column / scale, sprite_row / scale) {
+                *pixel = Rgba([color.0[0], color.0[1], color.0[2], 255]);
+            }
+        }
+        image
+    }
+}
+
+/// A piece of text: plain words, or a picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextPiece {
     Words(String),
-    Picture(Sprite),
+    Picture(Picture),
 }
-
-/// Variation selector that asks for the colour form of an emoji (as in "❤️").
-const EMOJI_PRESENTATION: char = '\u{FE0F}';
 
 impl Sprite {
     /// The emoji the sprite stands for, as typed or shown in the app.
@@ -144,10 +183,20 @@ impl Sprite {
         }
     }
 
-    fn from_emoji_character(character: char) -> Option<Sprite> {
-        Self::ALL
-            .into_iter()
-            .find(|sprite| sprite.emoji().starts_with(character))
+    /// The sprite drawn for this emoji, variation selector or not.
+    fn for_emoji(emoji: &str) -> Option<Sprite> {
+        let base: String = emoji
+            .chars()
+            .filter(|character| *character != EMOJI_PRESENTATION)
+            .collect();
+        Self::ALL.into_iter().find(|sprite| {
+            let sprite_base: String = sprite
+                .emoji()
+                .chars()
+                .filter(|character| *character != EMOJI_PRESENTATION)
+                .collect();
+            sprite_base == base
+        })
     }
 }
 
@@ -160,28 +209,49 @@ pub fn replace_shortcodes(text: &str) -> String {
     replaced
 }
 
-/// Splits `text` on the emojis and `:shortcode:` markers of the sprites; the rest stays
-/// as words.
+/// Splits `text` into words and emojis (`:shortcode:` markers count as their emoji).
 pub fn split_pieces(text: &str) -> Vec<TextPiece> {
     let mut pieces = Vec::new();
     let mut words = String::new();
     let replaced = replace_shortcodes(text);
     let mut characters = replaced.chars().peekable();
     while let Some(character) = characters.next() {
-        let Some(sprite) = Sprite::from_emoji_character(character) else {
+        if !starts_emoji(character, characters.peek().copied()) {
             words.push(character);
             continue;
-        };
-        characters.next_if_eq(&EMOJI_PRESENTATION);
+        }
+        let mut emoji = String::from(character);
+        // A flag is two regional indicators.
+        if is_regional_indicator(character)
+            && let Some(second) = characters.next_if(|next| is_regional_indicator(*next))
+        {
+            emoji.push(second);
+        }
+        while let Some(extension) = characters.next_if(|next| extends_emoji(*next)) {
+            emoji.push(extension);
+            if extension == ZERO_WIDTH_JOINER
+                && let Some(joined) = characters.next()
+            {
+                emoji.push(joined);
+            }
+        }
         if !words.is_empty() {
             pieces.push(TextPiece::Words(std::mem::take(&mut words)));
         }
-        pieces.push(TextPiece::Picture(sprite));
+        let picture = match Sprite::for_emoji(&emoji) {
+            Some(sprite) => Picture::Sprite(sprite),
+            None => Picture::Emoji(emoji),
+        };
+        pieces.push(TextPiece::Picture(picture));
     }
     if !words.is_empty() {
         pieces.push(TextPiece::Words(words));
     }
     pieces
+}
+
+fn is_regional_indicator(character: char) -> bool {
+    matches!(u32::from(character), 0x1F1E6..=0x1F1FF)
 }
 
 #[cfg(test)]
@@ -208,9 +278,9 @@ mod tests {
             split_pieces("Salut :cool: 12:30 :nope: :heart:"),
             vec![
                 TextPiece::Words("Salut ".to_owned()),
-                TextPiece::Picture(Sprite::CoolFace),
+                TextPiece::Picture(Picture::Sprite(Sprite::CoolFace)),
                 TextPiece::Words(" 12:30 :nope: ".to_owned()),
-                TextPiece::Picture(Sprite::Heart),
+                TextPiece::Picture(Picture::Sprite(Sprite::Heart)),
             ]
         );
     }
@@ -221,14 +291,30 @@ mod tests {
             split_pieces("a😎\u{2764}\u{FE0F}\u{2764}⭐👻b"),
             vec![
                 TextPiece::Words("a".to_owned()),
-                TextPiece::Picture(Sprite::CoolFace),
-                TextPiece::Picture(Sprite::Heart),
-                TextPiece::Picture(Sprite::Heart),
-                TextPiece::Picture(Sprite::Star),
-                TextPiece::Picture(Sprite::Ghost),
+                TextPiece::Picture(Picture::Sprite(Sprite::CoolFace)),
+                TextPiece::Picture(Picture::Sprite(Sprite::Heart)),
+                TextPiece::Picture(Picture::Sprite(Sprite::Heart)),
+                TextPiece::Picture(Picture::Sprite(Sprite::Star)),
+                TextPiece::Picture(Picture::Sprite(Sprite::Ghost)),
                 TextPiece::Words("b".to_owned()),
             ]
         );
         assert_eq!(replace_shortcodes(":cool: :nope:"), "😎 :nope:");
+    }
+
+    #[test]
+    fn other_emojis_keep_their_joiners_and_flags() {
+        assert_eq!(
+            split_pieces("Nala🐱 👩‍👧 🇧🇪!"),
+            vec![
+                TextPiece::Words("Nala".to_owned()),
+                TextPiece::Picture(Picture::Emoji("🐱".to_owned())),
+                TextPiece::Words(" ".to_owned()),
+                TextPiece::Picture(Picture::Emoji("👩\u{200D}👧".to_owned())),
+                TextPiece::Words(" ".to_owned()),
+                TextPiece::Picture(Picture::Emoji("🇧🇪".to_owned())),
+                TextPiece::Words("!".to_owned()),
+            ]
+        );
     }
 }

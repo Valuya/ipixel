@@ -7,6 +7,7 @@ mod image_page;
 mod led_view;
 mod music_page;
 mod palette_editor;
+mod saved_message;
 mod session;
 mod settings_page;
 mod state;
