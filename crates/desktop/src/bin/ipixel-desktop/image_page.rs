@@ -8,14 +8,22 @@ use adw::prelude::*;
 use ipixel_desktop::media::{self, AnimationFrame, Fit};
 use ipixel_protocol::upload::UploadKind;
 
+use crate::i18n::{tr, tr_with};
 use crate::led_view::LedView;
 use crate::state::{SharedState, upload_target};
 use crate::widgets::{SendControls, combo_row, led_frame, page_column};
 
 /// Labels in the order of [`FITS`].
-const FIT_LABELS: [&str; 3] = ["Tout montrer", "Remplir (rogner)", "Étirer"];
+const FIT_LABELS: [&str; 3] = ["Show all", "Fill (crop)", "Stretch"];
 const FITS: [Fit; 3] = [Fit::Contain, Fit::Cover, Fit::Stretch];
 const PICTURE_SUFFIXES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+/// Why the picture is loaded again: only the user's own changes are sent live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReloadCause {
+    UserChange,
+    NewDisplay,
+}
 
 /// The fitted content currently previewed.
 enum Content {
@@ -27,6 +35,7 @@ struct ImageControls {
     file_row: adw::ActionRow,
     fit: adw::ComboRow,
     preview: LedView,
+    live: gtk::Switch,
     path: RefCell<Option<PathBuf>>,
     content: RefCell<Option<Content>>,
 }
@@ -37,27 +46,29 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     column.append(&led_frame(&preview));
 
     let choose_button = gtk::Button::builder()
-        .label("Choisir…")
+        .label(tr("Choose…"))
         .valign(gtk::Align::Center)
         .build();
     let file_row = adw::ActionRow::builder()
-        .title("Fichier")
-        .subtitle("PNG, JPEG, WebP, BMP ou GIF animé")
+        .title(tr("File"))
+        .subtitle(tr("PNG, JPEG, WebP, BMP or animated GIF"))
         .build();
     file_row.add_suffix(&choose_button);
-    let fit = combo_row("Cadrage", &FIT_LABELS, 0);
-    let group = adw::PreferencesGroup::builder().title("Image").build();
+    let fit_labels = FIT_LABELS.map(tr);
+    let fit = combo_row(tr("Fit"), &fit_labels, 0);
+    let group = adw::PreferencesGroup::builder().title(tr("Image")).build();
     group.add(&file_row);
     group.add(&fit);
     column.append(&group);
 
-    let send = SendControls::new("Afficher");
+    let send = SendControls::new(tr("Show"));
     column.append(&send.container);
 
     let controls = Rc::new(ImageControls {
         file_row,
         fit,
         preview,
+        live: send.live.clone(),
         path: RefCell::new(None),
         content: RefCell::new(None),
     });
@@ -73,12 +84,14 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         controls
             .fit
             .clone()
-            .connect_selected_notify(move |_| reload(&controls, &state));
+            .connect_selected_notify(move |_| reload(&controls, &state, ReloadCause::UserChange));
     }
     {
         let controls = Rc::clone(&controls);
         let state = Rc::clone(state);
-        state.clone().on_display(move |_| reload(&controls, &state));
+        state
+            .clone()
+            .on_display(move |_| reload(&controls, &state, ReloadCause::NewDisplay));
     }
     let send_content = {
         let controls = Rc::clone(&controls);
@@ -102,7 +115,7 @@ fn choose_file(button: &gtk::Button, controls: &Rc<ImageControls>, state: &Share
     let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let dialog = gtk::FileDialog::builder()
-        .title("Choisir une image")
+        .title(tr("Choose a picture"))
         .filters(&filters)
         .default_filter(&filter)
         .build();
@@ -121,7 +134,7 @@ fn choose_file(button: &gtk::Button, controls: &Rc<ImageControls>, state: &Share
             };
             controls.file_row.set_subtitle(&display_name(&path));
             controls.path.replace(Some(path));
-            reload(&controls, &state);
+            reload(&controls, &state, ReloadCause::UserChange);
         },
     );
 }
@@ -143,7 +156,7 @@ fn is_animation(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
 }
 
-fn reload(controls: &Rc<ImageControls>, state: &SharedState) {
+fn reload(controls: &Rc<ImageControls>, state: &SharedState, cause: ReloadCause) {
     let (Some(display), Some(path)) = (state.display(), controls.path.borrow().clone()) else {
         return;
     };
@@ -164,8 +177,14 @@ fn reload(controls: &Rc<ImageControls>, state: &SharedState) {
         Ok(content) => {
             controls.content.replace(Some(content));
             start_preview(controls);
+            if cause == ReloadCause::UserChange && controls.live.is_active() {
+                send_content(controls, state, false, 0.0);
+            }
         }
-        Err(error) => state.toast(&format!("Image illisible : {error:#}")),
+        Err(error) => state.toast(&tr_with(
+            "Unreadable picture: {0}",
+            &[&format!("{error:#}")],
+        )),
     }
 }
 
@@ -188,8 +207,11 @@ fn send_content(controls: &ImageControls, state: &SharedState, store: bool, slot
         }
         Some(Content::Animation(frames)) => match media::encode_animation(frames) {
             Ok(gif) => state.upload(UploadKind::Animation, gif, target),
-            Err(error) => state.toast(&format!("Encodage GIF impossible : {error:#}")),
+            Err(error) => state.toast(&tr_with(
+                "GIF encoding failed: {0}",
+                &[&format!("{error:#}")],
+            )),
         },
-        None => state.toast("Choisis d'abord une image"),
+        None => state.toast(tr("Choose a picture first")),
     }
 }

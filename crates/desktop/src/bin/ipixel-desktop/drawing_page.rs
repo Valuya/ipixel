@@ -8,6 +8,7 @@ use image::{Rgb, RgbImage};
 use ipixel_protocol::command::{Color, Command, DrawingMode, PixelPosition};
 use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
+use crate::i18n::tr;
 use crate::led_view::LedView;
 use crate::session::Request;
 use crate::state::SharedState;
@@ -114,30 +115,32 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     let pen = color_button(DEFAULT_PEN_COLOR);
     let eraser = gtk::ToggleButton::builder()
         .icon_name("edit-clear-symbolic")
-        .tooltip_text("Gomme")
+        .tooltip_text(tr("Eraser"))
         .valign(gtk::Align::Center)
         .build();
     let clear_button = gtk::Button::builder()
-        .label("Tout effacer")
+        .label(tr("Clear all"))
         .valign(gtk::Align::Center)
         .build();
     let keep_button = gtk::Button::builder()
-        .label("Garder sur le display")
+        .label(tr("Keep on the display"))
         .css_classes(["suggested-action", "pill"])
         .build();
     let send_button = gtk::Button::builder()
-        .label("Envoyer comme image")
+        .label(tr("Send as a picture"))
         .css_classes(["pill"])
         .build();
 
     let tools = adw::PreferencesGroup::builder()
-        .title("Outils")
-        .description("Dessine à la souris : chaque pixel part tout de suite sur le display.")
+        .title(tr("Tools"))
+        .description(tr(
+            "Draw with the mouse: every pixel goes to the display right away.",
+        ))
         .build();
-    let pen_row = adw::ActionRow::builder().title("Couleur").build();
+    let pen_row = adw::ActionRow::builder().title(tr("Colour")).build();
     pen_row.add_suffix(&eraser);
     pen_row.add_suffix(&pen);
-    let clear_row = adw::ActionRow::builder().title("Toile").build();
+    let clear_row = adw::ActionRow::builder().title(tr("Canvas")).build();
     clear_row.add_suffix(&clear_button);
     tools.add(&pen_row);
     tools.add(&clear_row);
@@ -205,7 +208,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
                 state.request(Request::Send(Command::DrawingMode(
                     DrawingMode::LeaveKeeping,
                 )));
-                state.toast("Dessin gardé sur le display");
+                state.toast(tr("Drawing kept on the display"));
             }
         });
     }

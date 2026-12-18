@@ -1,5 +1,6 @@
 //! Runs Bluetooth work on a Tokio thread; the window talks to it through two channels.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use ipixel_bluetooth::{Bluetooth, DisplayAddress};
@@ -47,7 +48,10 @@ pub enum Event {
     Connected(ConnectedDisplay),
     Disconnected,
     UploadProgress(UploadProgress),
-    Done(String),
+    Uploaded {
+        kind: UploadKind,
+        target: UploadTarget,
+    },
     Failed(String),
 }
 
@@ -108,7 +112,27 @@ async fn run(mut requests: mpsc::UnboundedReceiver<Request>, events: async_chann
         }
     };
     let mut client: Option<DisplayClient> = None;
-    while let Some(request) = requests.recv().await {
+    let mut backlog: VecDeque<Request> = VecDeque::new();
+    loop {
+        let request = match backlog.pop_front() {
+            Some(request) => request,
+            None => match requests.recv().await {
+                Some(request) => request,
+                None => break,
+            },
+        };
+        while let Ok(newer) = requests.try_recv() {
+            backlog.push_back(newer);
+        }
+        let kind = superseded_kind(&request);
+        if kind.is_some()
+            && backlog
+                .iter()
+                .any(|waiting| superseded_kind(waiting) == kind)
+        {
+            // A newer one of the same kind is waiting: this one would be overwritten at once.
+            continue;
+        }
         match request {
             Request::Scan => {
                 report(Event::Scanning).await;
@@ -184,7 +208,7 @@ async fn run(mut requests: mpsc::UnboundedReceiver<Request>, events: async_chann
                     })
                     .await;
                 match outcome {
-                    Ok(()) => report(Event::Done(done_message(kind, target))).await,
+                    Ok(()) => report(Event::Uploaded { kind, target }).await,
                     Err(error) => report(Event::Failed(error.to_string())).await,
                 }
             }
@@ -195,16 +219,20 @@ async fn run(mut requests: mpsc::UnboundedReceiver<Request>, events: async_chann
     }
 }
 
-fn done_message(kind: UploadKind, target: UploadTarget) -> String {
-    let what = match kind {
-        UploadKind::Image => "Image",
-        UploadKind::Animation => "Animation",
-        UploadKind::Text => "Texte",
-    };
-    match target {
-        UploadTarget::Preview => format!("{what} affiché(e)"),
-        UploadTarget::Stored(slot) => {
-            format!("{what} enregistré(e) dans l'emplacement {}", slot.number())
-        }
+/// Requests that a newer one of the same kind makes pointless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Superseded {
+    LivePreview,
+    EqualizerFrame,
+}
+
+fn superseded_kind(request: &Request) -> Option<Superseded> {
+    match request {
+        Request::Upload {
+            target: UploadTarget::Preview,
+            ..
+        } => Some(Superseded::LivePreview),
+        Request::Send(Command::Equalizer { .. }) => Some(Superseded::EqualizerFrame),
+        _ => None,
     }
 }

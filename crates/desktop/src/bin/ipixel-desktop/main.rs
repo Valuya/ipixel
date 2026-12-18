@@ -2,8 +2,10 @@
 
 mod clock_page;
 mod drawing_page;
+mod i18n;
 mod image_page;
 mod led_view;
+mod music_page;
 mod session;
 mod settings_page;
 mod state;

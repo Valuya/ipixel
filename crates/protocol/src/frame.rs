@@ -19,6 +19,7 @@ impl CommandCode {
     pub const STOPWATCH: Self = Self([0x09, 0x80]);
     pub const SCOREBOARD: Self = Self([0x0A, 0x80]);
     pub const COUNTDOWN: Self = Self([0x0D, 0x80]);
+    pub const SCHEDULE: Self = Self([0x11, 0x80]);
     pub const WEEKDAY: Self = Self([0x12, 0x80]);
     pub const EXIT_MODE: Self = Self([0x01, 0x01]);
     pub const DELETE_PROGRAMS: Self = Self([0x02, 0x01]);

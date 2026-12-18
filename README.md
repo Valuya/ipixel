@@ -2,9 +2,11 @@
 
 Drive an iPixel Color LED display (`LED_BLE_…`) from a Linux desktop over Bluetooth LE.
 
-- `ipixel-desktop`: GTK4/libadwaita app (text, pictures and GIFs, clock, pixel drawing,
-  brightness and programs), with an LED-accurate preview.
-- `ipixel`: the same features on the command line (`ipixel --help`).
+- `ipixel-desktop`: GTK4/libadwaita app with an LED-accurate preview. Text (with a rainbow
+  sine scroller and little pictures), pictures and GIFs, clock, pixel drawing, a music
+  visualiser, brightness and programs. Changes go to the display as you make them; storing
+  in a slot stays a button. English, or French when the system language is French.
+- `ipixel`: the same on the command line, plus a live CPU gauge (`ipixel --help`).
 
 The protocol was read from the official Android app; it is documented in
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
@@ -16,18 +18,25 @@ The protocol was read from the official Android app; it is documented in
 | `ipixel-protocol` | Frames, commands, uploads, text glyph encoding. No I/O. |
 | `ipixel-bluetooth` | BlueZ over D-Bus (zbus): scan, GATT writes, notifications. |
 | `ipixel-client` | Handshake, commands, uploads paced by the display's acknowledgements. |
-| `ipixel-desktop` | Picture fitting, text rendering, sine scroller, CPU gauge, the app and the CLI. |
+| `ipixel-desktop` | Picture fitting, text rendering, sine scroller, CPU gauge, music analysis, the app and the CLI. |
 
 ## Use
 
 ```sh
 cargo run --release --bin ipixel-desktop
-cargo run --release --bin ipixel -- text "Bonjour" --color FF8800
+cargo run --release --bin ipixel -- text "Hello" --color FF8800
 cargo run --release --bin ipixel -- sine "Rainbow wave :cool: with sprites :heart:"
 cargo run --release --bin ipixel -- cpu
+cargo run --release --bin ipixel -- music --style 2
 ```
 
 In scroller text, `:cool:`, `:heart:`, `:star:` and `:ghost:` are drawn as small pictures.
+
+The music visualiser listens to what the computer plays through PipeWire (`pw-record`)
+and feeds 11 bands to the display's built-in equaliser.
+
+`stopwatch`, `countdown`, `score` and `schedule` send the app's commands for those modes.
+The 64×16 panel tested here (firmware 1402) ignores them; other models may not.
 
 Close the phone app first: while it holds the connection the display does not advertise.
 

@@ -1,6 +1,6 @@
 //! `ipixel`: drive an iPixel Color LED display from the command line.
 
-use ipixel_desktop::{cpu_gauge, media, text_render};
+use ipixel_desktop::{cpu_gauge, media, music, text_render};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -10,7 +10,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 use ipixel_bluetooth::{Bluetooth, DisplayAddress};
 use ipixel_client::{DisplayClient, UploadProgress, local_now};
 use ipixel_protocol::command::{
-    Brightness, ClockStyle, Color, Command, HourFormat, PowerState, Slot,
+    Brightness, ClockStyle, Color, Command, EqualizerStyle, HourFormat, PowerState, Slot,
+    TimerAction, Weekday, WeekdaySet,
 };
 use ipixel_protocol::text::{
     HorizontalAlignment, TextColoring, TextEffect, TextStyle, VerticalAlignment, encode_text,
@@ -18,6 +19,7 @@ use ipixel_protocol::text::{
 use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
 const SCAN_DURATION: Duration = Duration::from_secs(5);
+const LINGER_BEFORE_DISCONNECT: Duration = Duration::from_millis(800);
 
 #[derive(Parser)]
 #[command(version, about = "Drive an iPixel Color LED display over Bluetooth")]
@@ -105,6 +107,36 @@ enum Action {
         font: String,
         #[command(flatten)]
         placement: Placement,
+    },
+    /// Drive the stopwatch.
+    Stopwatch { action: TimerArgument },
+    /// Drive the countdown.
+    Countdown {
+        action: TimerArgument,
+        #[arg(default_value_t = 5)]
+        minutes: u8,
+        #[arg(default_value_t = 0)]
+        seconds: u8,
+    },
+    /// Show a scoreboard.
+    Score { left: u16, right: u16 },
+    /// Set a weekly schedule entry (every day when no day is given).
+    Schedule {
+        /// Entry number, from 0.
+        index: u8,
+        /// Time as HH:MM.
+        time: String,
+        #[arg(long, value_enum)]
+        day: Vec<DayArgument>,
+        /// Disable this entry.
+        #[arg(long)]
+        off: bool,
+    },
+    /// Music visualiser: what the computer plays, on the built-in equaliser.
+    Music {
+        /// Equaliser style, 0 to 4.
+        #[arg(long, default_value_t = 0)]
+        style: u8,
     },
     /// Play stored slots in turn.
     Play { slots: Vec<u8> },
@@ -208,6 +240,8 @@ async fn main() -> anyhow::Result<()> {
     };
     let client = DisplayClient::connect(&bluetooth, &address).await?;
     let outcome = run(&client, arguments.action).await;
+    // Let the display act on the last write before the link drops.
+    tokio::time::sleep(LINGER_BEFORE_DISCONNECT).await;
     client.disconnect().await?;
     outcome
 }
@@ -376,6 +410,72 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
             client.send(&Command::SelectPrograms(slots)).await?;
         }
         Action::DeleteAll => client.send(&Command::DeleteAllPrograms).await?,
+        Action::Stopwatch { action } => client.send(&Command::Stopwatch(action.into())).await?,
+        Action::Countdown {
+            action,
+            minutes,
+            seconds,
+        } => {
+            client
+                .send(&Command::Countdown {
+                    action: action.into(),
+                    minutes,
+                    seconds,
+                })
+                .await?;
+        }
+        Action::Score { left, right } => {
+            client
+                .send(&Command::Scoreboard {
+                    left_score: left,
+                    right_score: right,
+                })
+                .await?;
+        }
+        Action::Schedule {
+            index,
+            time,
+            day,
+            off,
+        } => {
+            let (hour, minute) = parse_time(&time)?;
+            let days = if day.is_empty() {
+                WeekdaySet::every_day()
+            } else {
+                day.into_iter().map(Weekday::from).collect()
+            };
+            client
+                .send(&Command::Schedule {
+                    index,
+                    enabled: !off,
+                    days,
+                    hour,
+                    minute,
+                })
+                .await?;
+        }
+        Action::Music { style } => {
+            let style = EqualizerStyle::new(style)?;
+            let (level_sender, mut level_receiver) = tokio::sync::mpsc::channel(4);
+            std::thread::spawn(move || -> anyhow::Result<()> {
+                let mut audio = music::SystemAudio::open()?;
+                let mut analyzer = music::BandAnalyzer::new();
+                loop {
+                    let levels = analyzer.levels(&audio.read_window()?);
+                    if level_sender.blocking_send(levels).is_err() {
+                        return Ok(());
+                    }
+                }
+            });
+            eprintln!("Listening to the computer, Ctrl+C to stop.");
+            while let Some(mut levels) = level_receiver.recv().await {
+                // Skip windows that piled up while the display was busy.
+                while let Ok(newer) = level_receiver.try_recv() {
+                    levels = newer;
+                }
+                client.send(&Command::Equalizer { style, levels }).await?;
+            }
+        }
     }
     Ok(())
 }
@@ -402,4 +502,56 @@ fn parse_color(hexadecimal: &str) -> anyhow::Result<Color> {
     );
     let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&digits[range], 16);
     Ok(Color::new(channel(0..2)?, channel(2..4)?, channel(4..6)?))
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum TimerArgument {
+    Reset,
+    Start,
+    Pause,
+    Resume,
+}
+
+impl From<TimerArgument> for TimerAction {
+    fn from(argument: TimerArgument) -> Self {
+        match argument {
+            TimerArgument::Reset => TimerAction::Reset,
+            TimerArgument::Start => TimerAction::Start,
+            TimerArgument::Pause => TimerAction::Pause,
+            TimerArgument::Resume => TimerAction::Resume,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DayArgument {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl From<DayArgument> for Weekday {
+    fn from(argument: DayArgument) -> Self {
+        match argument {
+            DayArgument::Monday => Weekday::Monday,
+            DayArgument::Tuesday => Weekday::Tuesday,
+            DayArgument::Wednesday => Weekday::Wednesday,
+            DayArgument::Thursday => Weekday::Thursday,
+            DayArgument::Friday => Weekday::Friday,
+            DayArgument::Saturday => Weekday::Saturday,
+            DayArgument::Sunday => Weekday::Sunday,
+        }
+    }
+}
+
+fn parse_time(text: &str) -> anyhow::Result<(u8, u8)> {
+    let (hour, minute) = text.split_once(':').context("time must be HH:MM")?;
+    let hour: u8 = hour.parse().context("hour")?;
+    let minute: u8 = minute.parse().context("minute")?;
+    anyhow::ensure!(hour < 24 && minute < 60, "no such time: {text}");
+    Ok((hour, minute))
 }

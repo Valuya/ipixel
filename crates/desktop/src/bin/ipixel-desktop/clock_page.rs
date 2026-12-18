@@ -6,6 +6,7 @@ use adw::prelude::*;
 use ipixel_client::local_now;
 use ipixel_protocol::command::{ClockStyle, Command, HourFormat};
 
+use crate::i18n::tr;
 use crate::session::Request;
 use crate::state::SharedState;
 use crate::widgets::page_column;
@@ -17,20 +18,22 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     let (page, column) = page_column();
     let status = adw::StatusPage::builder()
         .icon_name("preferences-system-time-symbolic")
-        .title("Horloge")
-        .description("Le display dessine l'horloge lui-même, réglée sur l'heure de ce PC.")
+        .title(tr("Clock"))
+        .description(tr(
+            "The display draws the clock itself, set to this computer's time.",
+        ))
         .build();
     column.append(&status);
 
     let style = adw::SpinRow::with_range(1.0, LAST_CLOCK_STYLE, 1.0);
-    style.set_title("Cadran");
+    style.set_title(tr("Face"));
     style.set_value(1.0);
     let twenty_four_hours = adw::SwitchRow::builder()
-        .title("Format 24 heures")
+        .title(tr("24-hour format"))
         .active(true)
         .build();
     let show_date = adw::SwitchRow::builder()
-        .title("Afficher la date")
+        .title(tr("Show the date"))
         .active(true)
         .build();
     let group = adw::PreferencesGroup::new();
@@ -40,7 +43,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     column.append(&group);
 
     let show_button = gtk::Button::builder()
-        .label("Afficher l'horloge")
+        .label(tr("Show the clock"))
         .css_classes(["suggested-action", "pill"])
         .halign(gtk::Align::Center)
         .build();

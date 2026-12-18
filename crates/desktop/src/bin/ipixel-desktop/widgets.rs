@@ -1,7 +1,14 @@
 //! Building blocks shared by the pages.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use adw::prelude::*;
+use gtk::glib;
 use ipixel_protocol::command::Color;
+
+use crate::i18n::tr;
 
 use crate::led_view::LedView;
 
@@ -40,9 +47,11 @@ pub fn led_frame(view: &LedView) -> gtk::Box {
     frame
 }
 
-/// "Show now" and "Save in slot" controls under a page.
+/// "Show now" and "Save in slot" controls under a page, with the live switch.
 pub struct SendControls {
     pub container: gtk::Box,
+    /// When on, every change is shown on the display right away.
+    pub live: gtk::Switch,
     pub show_button: gtk::Button,
     pub save_button: gtk::Button,
     pub slot: gtk::SpinButton,
@@ -56,20 +65,34 @@ impl SendControls {
             .build();
         let slot = gtk::SpinButton::with_range(1.0, LAST_SLOT, 1.0);
         slot.set_valign(gtk::Align::Center);
-        slot.set_tooltip_text(Some("Emplacement de programme"));
+        slot.set_tooltip_text(Some(tr("Program slot")));
         let save_button = gtk::Button::builder()
-            .label("Enregistrer dans l'emplacement")
+            .label(tr("Save in slot"))
             .css_classes(["pill"])
             .build();
         let container = gtk::Box::builder()
             .spacing(12)
             .halign(gtk::Align::Center)
             .build();
+        let live = gtk::Switch::builder()
+            .active(true)
+            .valign(gtk::Align::Center)
+            .tooltip_text(tr("Show every change on the display right away"))
+            .build();
+        let live_label = gtk::Label::new(Some(tr("Live")));
+        show_button.set_sensitive(false);
+        {
+            let show_button = show_button.clone();
+            live.connect_active_notify(move |live| show_button.set_sensitive(!live.is_active()));
+        }
+        container.append(&live_label);
+        container.append(&live);
         container.append(&show_button);
         container.append(&save_button);
         container.append(&slot);
         Self {
             container,
+            live,
             show_button,
             save_button,
             slot,
@@ -113,3 +136,28 @@ pub fn combo_row(title: &str, labels: &[&str], selected: u32) -> adw::ComboRow {
         .selected(selected)
         .build()
 }
+
+/// Runs an action once changes have stopped for a moment, so typing does not flood the
+/// Bluetooth link.
+#[derive(Clone, Default)]
+pub struct Debouncer {
+    pending: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
+impl Debouncer {
+    pub fn schedule(&self, delay: Duration, action: impl FnOnce() + 'static) {
+        if let Some(previous) = self.pending.borrow_mut().take() {
+            previous.remove();
+        }
+        let pending = Rc::clone(&self.pending);
+        let source = glib::timeout_add_local_once(delay, move || {
+            // Already fired: forget it without removing it.
+            pending.borrow_mut().take();
+            action();
+        });
+        self.pending.borrow_mut().replace(source);
+    }
+}
+
+/// Pause after the last change before a live send.
+pub const LIVE_DELAY: Duration = Duration::from_millis(600);

@@ -99,12 +99,14 @@ pub enum HourFormat {
 pub struct ClockStyle(u8);
 
 impl ClockStyle {
+    pub const MAXIMUM: u8 = 8;
+
     pub fn new(number: u8) -> Result<Self, ProtocolError> {
-        if number == 0 {
+        if number > Self::MAXIMUM {
             return Err(ProtocolError::OutOfRange {
                 field: "clock style",
-                value: 0,
-                maximum: u32::from(u8::MAX),
+                value: u32::from(number),
+                maximum: u32::from(Self::MAXIMUM),
             });
         }
         Ok(Self(number))
@@ -114,6 +116,95 @@ impl ClockStyle {
         self.0
     }
 }
+
+/// What to do with the stopwatch or the countdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerAction {
+    /// Stop and go back to zero (or to the countdown's start).
+    Reset = 0,
+    Start = 1,
+    Pause = 2,
+    Resume = 3,
+}
+
+/// Weekdays a schedule entry fires on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WeekdaySet(u8);
+
+impl WeekdaySet {
+    /// Bit 0 is always set on the wire; the days follow, Sunday before Saturday.
+    const ALWAYS_SET: u8 = 0x01;
+
+    pub fn every_day() -> Self {
+        [
+            Weekday::Monday,
+            Weekday::Tuesday,
+            Weekday::Wednesday,
+            Weekday::Thursday,
+            Weekday::Friday,
+            Weekday::Saturday,
+            Weekday::Sunday,
+        ]
+        .into_iter()
+        .collect()
+    }
+
+    pub fn with(self, weekday: Weekday) -> Self {
+        Self(self.0 | Self::bit(weekday))
+    }
+
+    pub fn contains(self, weekday: Weekday) -> bool {
+        self.0 & Self::bit(weekday) != 0
+    }
+
+    fn bit(weekday: Weekday) -> u8 {
+        match weekday {
+            Weekday::Monday => 0x02,
+            Weekday::Tuesday => 0x04,
+            Weekday::Wednesday => 0x08,
+            Weekday::Thursday => 0x10,
+            Weekday::Friday => 0x20,
+            Weekday::Sunday => 0x40,
+            Weekday::Saturday => 0x80,
+        }
+    }
+
+    fn wire_byte(self) -> u8 {
+        self.0 | Self::ALWAYS_SET
+    }
+}
+
+impl FromIterator<Weekday> for WeekdaySet {
+    fn from_iter<Iterator: IntoIterator<Item = Weekday>>(weekdays: Iterator) -> Self {
+        weekdays
+            .into_iter()
+            .fold(Self::default(), |set, weekday| set.with(weekday))
+    }
+}
+
+/// Visual style of the built-in music equaliser, 0 to 4.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EqualizerStyle(u8);
+
+impl EqualizerStyle {
+    pub const MAXIMUM: u8 = 4;
+
+    pub fn new(number: u8) -> Result<Self, ProtocolError> {
+        if number > Self::MAXIMUM {
+            return Err(ProtocolError::OutOfRange {
+                field: "equaliser style",
+                value: u32::from(number),
+                maximum: u32::from(Self::MAXIMUM),
+            });
+        }
+        Ok(Self(number))
+    }
+}
+
+/// Number of bands the built-in equaliser draws.
+pub const EQUALIZER_BAND_COUNT: usize = 11;
+/// Highest band level; the firmware shows 0 as 1.
+pub const EQUALIZER_MAXIMUM_LEVEL: u8 = 15;
 
 /// A stored program slot, 1-based.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -209,6 +300,25 @@ pub enum Command {
         left_score: u16,
         right_score: u16,
     },
+    Stopwatch(TimerAction),
+    Countdown {
+        action: TimerAction,
+        minutes: u8,
+        seconds: u8,
+    },
+    /// One entry of the display's weekly schedule (the app numbers entries from 0).
+    Schedule {
+        index: u8,
+        enabled: bool,
+        days: WeekdaySet,
+        hour: u8,
+        minute: u8,
+    },
+    /// One frame of the built-in equaliser: levels 0 to 15, low to high frequencies.
+    Equalizer {
+        style: EqualizerStyle,
+        levels: [u8; EQUALIZER_BAND_COUNT],
+    },
 }
 
 /// Moving effect byte of [`Command::DrawPixels`]: plain drawing.
@@ -294,6 +404,31 @@ impl Command {
                 let mut payload = left_score.to_le_bytes().to_vec();
                 payload.extend_from_slice(&right_score.to_le_bytes());
                 Frame::new(CommandCode::SCOREBOARD, &payload)
+            }
+            Self::Stopwatch(action) => Frame::new(CommandCode::STOPWATCH, &[*action as u8]),
+            Self::Countdown {
+                action,
+                minutes,
+                seconds,
+            } => Frame::new(CommandCode::COUNTDOWN, &[*action as u8, *minutes, *seconds]),
+            Self::Schedule {
+                index,
+                enabled,
+                days,
+                hour,
+                minute,
+            } => Frame::new(
+                CommandCode::SCHEDULE,
+                &[u8::from(*enabled), *index, days.wire_byte(), *hour, *minute],
+            ),
+            Self::Equalizer { style, levels } => {
+                let mut payload = vec![style.0];
+                payload.extend(
+                    levels
+                        .iter()
+                        .map(|level| (*level).clamp(1, EQUALIZER_MAXIMUM_LEVEL)),
+                );
+                Frame::new(CommandCode::RHYTHM_CHART, &payload)
             }
         }
     }
@@ -396,5 +531,59 @@ mod tests {
     #[test]
     fn brightness_above_one_hundred_is_refused() {
         assert!(Brightness::new(101).is_err());
+    }
+
+    #[test]
+    fn timer_frames_match_the_app() {
+        let stopwatch = Command::Stopwatch(TimerAction::Start)
+            .to_frame()
+            .expect("frame");
+        assert_eq!(stopwatch.as_bytes(), [0x05, 0x00, 0x09, 0x80, 0x01]);
+        let countdown = Command::Countdown {
+            action: TimerAction::Pause,
+            minutes: 5,
+            seconds: 30,
+        }
+        .to_frame()
+        .expect("frame");
+        assert_eq!(
+            countdown.as_bytes(),
+            [0x07, 0x00, 0x0D, 0x80, 0x02, 0x05, 0x1E]
+        );
+    }
+
+    #[test]
+    fn schedule_days_put_sunday_before_saturday() {
+        let weekend: WeekdaySet = [Weekday::Saturday, Weekday::Sunday].into_iter().collect();
+        let frame = Command::Schedule {
+            index: 0,
+            enabled: true,
+            days: weekend,
+            hour: 7,
+            minute: 45,
+        }
+        .to_frame()
+        .expect("frame");
+        assert_eq!(
+            frame.as_bytes(),
+            [0x09, 0x00, 0x11, 0x80, 0x01, 0x00, 0xC1, 0x07, 0x2D]
+        );
+        assert_eq!(WeekdaySet::every_day().wire_byte(), 0xFF);
+    }
+
+    #[test]
+    fn equalizer_levels_are_clamped_to_one_to_fifteen() {
+        let mut levels = [0; EQUALIZER_BAND_COUNT];
+        levels[1] = 200;
+        let frame = Command::Equalizer {
+            style: EqualizerStyle::new(2).expect("style"),
+            levels,
+        }
+        .to_frame()
+        .expect("frame");
+        assert_eq!(
+            &frame.as_bytes()[..7],
+            [0x10, 0x00, 0x01, 0x02, 0x02, 0x01, 0x0F]
+        );
     }
 }

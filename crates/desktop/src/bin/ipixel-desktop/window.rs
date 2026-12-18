@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use ipixel_bluetooth::DisplayAddress;
+use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
+use crate::i18n::{tr, tr_with};
 use crate::session::{self, DisplaySummary, Event, Request};
 use crate::state::{AppState, SharedState};
-use crate::{clock_page, drawing_page, image_page, settings_page, text_page};
+use crate::{clock_page, drawing_page, image_page, music_page, settings_page, text_page};
 
 const WINDOW_WIDTH: i32 = 980;
 const WINDOW_HEIGHT: i32 = 760;
@@ -53,35 +55,42 @@ fn build_shell(
         &views,
         text_page::build(state),
         "text",
-        "Texte",
+        tr("Text"),
         "insert-text-symbolic",
     );
     add_view(
         &views,
         image_page::build(state),
         "image",
-        "Image",
+        tr("Image"),
         "image-x-generic-symbolic",
     );
     add_view(
         &views,
         clock_page::build(state),
         "clock",
-        "Horloge",
+        tr("Clock"),
         "preferences-system-time-symbolic",
     );
     add_view(
         &views,
         drawing_page::build(state),
         "drawing",
-        "Dessin",
+        tr("Drawing"),
         "applications-graphics-symbolic",
+    );
+    add_view(
+        &views,
+        music_page::build(state),
+        "music",
+        tr("Music"),
+        "audio-x-generic-symbolic",
     );
     add_view(
         &views,
         settings_page::build(state),
         "settings",
-        "Réglages",
+        tr("Settings"),
         "emblem-system-symbolic",
     );
 
@@ -91,7 +100,7 @@ fn build_shell(
         .visible(false)
         .build();
     let switcher_bar = adw::ViewSwitcherBar::builder().stack(&views).build();
-    let title = adw::WindowTitle::new("iPixel", "Display LED Bluetooth");
+    let title = adw::WindowTitle::new("iPixel", tr("Bluetooth LED display"));
     let title_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     title_box.append(&title);
     title_box.append(&view_switcher);
@@ -101,7 +110,7 @@ fn build_shell(
         .build();
     let disconnect_button = gtk::Button::builder()
         .icon_name("system-shutdown-symbolic")
-        .tooltip_text("Se déconnecter du display")
+        .tooltip_text(tr("Disconnect from the display"))
         .visible(false)
         .build();
     {
@@ -181,7 +190,7 @@ fn build_connection_screen(state: &SharedState) -> ConnectionScreen {
         .visible(false)
         .build();
     let scan_button = gtk::Button::builder()
-        .label("Rechercher")
+        .label(tr("Search"))
         .css_classes(["suggested-action", "pill"])
         .halign(gtk::Align::Center)
         .build();
@@ -206,7 +215,7 @@ fn build_connection_screen(state: &SharedState) -> ConnectionScreen {
         .build();
     let status = adw::StatusPage::builder()
         .icon_name("bluetooth-active-symbolic")
-        .title("Aucun display connecté")
+        .title(tr("No display connected"))
         .description(
             "Allume le display et ferme l'app iPixel du téléphone : \
              tant qu'elle est connectée, le display reste invisible.",
@@ -227,9 +236,9 @@ fn show_found_displays(shell: &Shell, state: &SharedState, displays: &[DisplaySu
     connection.list.remove_all();
     connection.list.set_visible(!displays.is_empty());
     connection.status.set_title(if displays.is_empty() {
-        "Aucun display trouvé"
+        tr("No display found")
     } else {
-        "Displays à portée"
+        tr("Displays in range")
     });
     for display in displays {
         let row = adw::ActionRow::builder()
@@ -239,7 +248,7 @@ fn show_found_displays(shell: &Shell, state: &SharedState, displays: &[DisplaySu
             .build();
         row.add_prefix(&gtk::Image::from_icon_name("video-display-symbolic"));
         let connect_button = gtk::Button::builder()
-            .label("Connecter")
+            .label(tr("Connect"))
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
@@ -272,7 +281,7 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
         Event::Scanning => {
             connection.spinner.set_visible(true);
             connection.scan_button.set_sensitive(false);
-            connection.status.set_title("Recherche…");
+            connection.status.set_title(tr("Searching…"));
         }
         Event::Scanned(displays) => {
             connection.spinner.set_visible(false);
@@ -288,7 +297,7 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
             connection.scan_button.set_sensitive(false);
             connection
                 .status
-                .set_title(&format!("Connexion à {}…", display.name));
+                .set_title(&tr_with("Connecting to {0}…", &[&display.name]));
         }
         Event::Connected(display) => {
             connection.spinner.set_visible(false);
@@ -309,7 +318,7 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
         Event::Disconnected => {
             connection.spinner.set_visible(false);
             connection.scan_button.set_sensitive(true);
-            connection.status.set_title("Aucun display connecté");
+            connection.status.set_title(tr("No display connected"));
             shell.display_label.set_label("");
             shell.title.set_visible(true);
             shell.view_switcher.set_visible(false);
@@ -323,9 +332,20 @@ fn handle(shell: &Shell, state: &SharedState, event: Event) {
             shell.progress.set_fraction(fraction);
             shell.progress.set_visible(fraction < 1.0);
         }
-        Event::Done(message) => {
+        Event::Uploaded { kind, target } => {
             shell.progress.set_visible(false);
-            state.toast(&message);
+            // Live previews happen all the time: only stored programs deserve a toast.
+            if let UploadTarget::Stored(slot) = target {
+                let what = match kind {
+                    UploadKind::Image => tr("Image"),
+                    UploadKind::Animation => tr("Animation"),
+                    UploadKind::Text => tr("Text"),
+                };
+                state.toast(&tr_with(
+                    "{0} saved in slot {1}",
+                    &[what, &slot.number().to_string()],
+                ));
+            }
         }
         Event::Failed(message) => {
             shell.progress.set_visible(false);

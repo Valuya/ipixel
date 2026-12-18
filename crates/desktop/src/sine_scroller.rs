@@ -182,7 +182,7 @@ pub fn sine_scroller(
 }
 
 /// Fully saturated colour at `hue` (0 to 1).
-pub(crate) fn rainbow(hue: f32) -> Rgb<u8> {
+pub fn rainbow(hue: f32) -> Rgb<u8> {
     let sector = hue * 6.0;
     let rising = sector.fract();
     let falling = 1.0 - rising;
