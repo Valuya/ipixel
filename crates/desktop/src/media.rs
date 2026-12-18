@@ -6,15 +6,17 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
-use image::codecs::gif::{GifDecoder, GifEncoder, Repeat};
+use image::codecs::gif::GifDecoder;
 use image::imageops::FilterType;
-use image::{AnimationDecoder, Delay, DynamicImage, Frame, ImageReader, Rgb, RgbImage, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, ImageReader, Rgb, RgbImage, RgbaImage};
 use ipixel_protocol::panel::PanelSize;
 
 /// Browsers clamp shorter GIF delays the same way.
 const MINIMUM_FRAME_DURATION: Duration = Duration::from_millis(20);
 /// 1 (best) to 30 (fastest) quantisation speed of the GIF encoder.
 const GIF_ENCODING_SPEED: i32 = 10;
+/// 256 colours × RGB: the only palette size the firmware decodes.
+const FULL_PALETTE_LENGTH: usize = 256 * 3;
 
 /// How a picture of another shape goes onto the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,21 +110,55 @@ pub fn animation_frames(
 }
 
 /// Encodes fitted frames as the GIF file the display stores.
+///
+/// The firmware's decoder only plays GIFs shaped like the ones the official app writes:
+/// a full 256-colour global palette, 8-bit LZW codes, a full 256-colour local palette on
+/// every later frame, full-panel frames, no transparency and no disposal method.
+/// Files with smaller palettes or background disposal stay frozen on their first frame.
 pub fn encode_animation(frames: &[AnimationFrame]) -> anyhow::Result<Vec<u8>> {
-    let gif_frames: Vec<Frame> = frames
+    let first = frames.first().context("no frame to encode")?;
+    let width = u16::try_from(first.picture.width()).context("panel too wide")?;
+    let height = u16::try_from(first.picture.height()).context("panel too high")?;
+    let mut indexed_frames: Vec<gif::Frame<'static>> = frames
         .iter()
         .map(|frame| {
-            let rgba = DynamicImage::ImageRgb8(frame.picture.clone()).to_rgba8();
-            Frame::from_parts(rgba, 0, 0, Delay::from_saturating_duration(frame.duration))
+            let mut indexed = gif::Frame::from_rgb_speed(
+                width,
+                height,
+                frame.picture.as_raw(),
+                GIF_ENCODING_SPEED,
+            );
+            let mut palette = indexed.palette.take().unwrap_or_default();
+            palette.resize(FULL_PALETTE_LENGTH, 0);
+            indexed.palette = Some(palette);
+            indexed.delay = gif_delay(frame.duration);
+            indexed.dispose = gif::DisposalMethod::Any;
+            indexed.transparent = None;
+            indexed
         })
         .collect();
+    // The first frame's palette becomes the global one; later frames keep a local palette
+    // unless theirs is identical.
+    let global_palette = indexed_frames[0].palette.take().unwrap_or_default();
+    for indexed in indexed_frames.iter_mut().skip(1) {
+        if indexed.palette.as_deref() == Some(global_palette.as_slice()) {
+            indexed.palette = None;
+        }
+    }
     let mut output = Vec::new();
     {
-        let mut encoder = GifEncoder::new_with_speed(&mut output, GIF_ENCODING_SPEED);
-        encoder.set_repeat(Repeat::Infinite)?;
-        encoder.encode_frames(gif_frames)?;
+        let mut encoder = gif::Encoder::new(&mut output, width, height, &global_palette)?;
+        encoder.set_repeat(gif::Repeat::Infinite)?;
+        for indexed in &indexed_frames {
+            encoder.write_frame(indexed)?;
+        }
     }
     Ok(output)
+}
+
+/// GIF delays count hundredths of a second.
+fn gif_delay(duration: Duration) -> u16 {
+    u16::try_from(duration.as_millis().div_ceil(10)).unwrap_or(u16::MAX)
 }
 
 /// A GIF animation fitted to the panel, as the bytes of a new GIF file.

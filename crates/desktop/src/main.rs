@@ -1,6 +1,6 @@
 //! `ipixel`: drive an iPixel Color LED display from the command line.
 
-use ipixel_desktop::{media, text_render};
+use ipixel_desktop::{cpu_gauge, media, text_render};
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -90,6 +90,19 @@ enum Action {
         /// Write the animation to this GIF file as well.
         #[arg(long)]
         save: Option<PathBuf>,
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Live CPU gauge, refreshed until interrupted (unless --once).
+    Cpu {
+        /// Seconds between refreshes.
+        #[arg(long, default_value_t = 3)]
+        interval: u64,
+        /// Show one reading and stop.
+        #[arg(long)]
+        once: bool,
+        #[arg(long, default_value = "DejaVu Sans")]
+        font: String,
         #[command(flatten)]
         placement: Placement,
     },
@@ -268,6 +281,32 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
         Action::Animation { path, placement } => {
             let gif = media::animation(&path, panel.size, placement.fit())?;
             upload(client, UploadKind::Animation, &gif, placement.target()?).await?;
+        }
+        Action::Cpu {
+            interval,
+            once,
+            font,
+            placement,
+        } => {
+            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+                family: font,
+                bold: true,
+            })?;
+            let target = placement.target()?;
+            let mut earlier = cpu_gauge::CpuTimes::read()?;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(interval.max(1))).await;
+                let now = cpu_gauge::CpuTimes::read()?;
+                let load = now.load_since(&earlier);
+                earlier = now;
+                println!("CPU {:.0} %", load * 100.0);
+                let frames = cpu_gauge::cpu_gauge(load, &renderer, panel.size);
+                let gif = media::encode_animation(&frames)?;
+                upload(client, UploadKind::Animation, &gif, target).await?;
+                if once {
+                    break;
+                }
+            }
         }
         Action::TestPattern { placement } => {
             let picture = media::test_pattern(panel.size);

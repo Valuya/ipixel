@@ -1,6 +1,8 @@
 //! Desktop side of the iPixel client: picture fitting, text rendering, previews.
 
 pub mod content;
+pub mod cpu_gauge;
 pub mod media;
+pub mod pixel_art;
 pub mod sine_scroller;
 pub mod text_render;

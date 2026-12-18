@@ -10,6 +10,7 @@ use ipixel_protocol::panel::PanelSize;
 use ipixel_protocol::text::{Glyph, GlyphFormat};
 
 use crate::media::AnimationFrame;
+use crate::pixel_art::{SPRITE_SIZE, Sprite, TextPiece, split_pieces};
 use crate::text_render::TextRenderer;
 
 #[derive(Debug, Clone, Copy)]
@@ -43,41 +44,96 @@ impl Default for SineScrollerOptions {
     }
 }
 
-/// Lit pixels of the whole text, side by side.
-struct TextStrip {
-    width: u32,
+/// What one pixel of a strip shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StripPixel {
+    Dark,
+    /// Part of a letter: coloured by whoever draws the strip.
+    Text,
+    /// Part of a sprite, with its own colour.
+    Painted(Rgb<u8>),
+}
+
+/// Text and sprites laid side by side, one column after another.
+pub(crate) struct PictureStrip {
     height: u32,
-    lit: Vec<bool>,
+    columns: Vec<Vec<StripPixel>>,
 }
 
-impl TextStrip {
-    fn from_glyphs(glyphs: &[Glyph], height: u32) -> Self {
-        let width: u32 = glyphs.iter().map(|glyph| u32::from(glyph.width)).sum();
-        let mut lit = vec![false; (width * height) as usize];
-        let mut left = 0;
-        for glyph in glyphs {
-            let glyph_width = usize::from(glyph.width.max(1));
-            for (index, pixel) in glyph.pixels.iter().enumerate() {
-                let column = left + (index % glyph_width) as u32;
-                let row = (index / glyph_width) as u32;
-                if *pixel && row < height {
-                    lit[(row * width + column) as usize] = true;
+impl PictureStrip {
+    /// Lays out `text`, its `:shortcode:` markers drawn as sprites centred on the strip.
+    pub(crate) fn build(text: &str, renderer: &TextRenderer, height: u32) -> Self {
+        let mut strip = Self {
+            height,
+            columns: Vec::new(),
+        };
+        let glyph_height = u8::try_from(height).unwrap_or(u8::MAX);
+        for piece in split_pieces(text) {
+            match piece {
+                TextPiece::Words(words) => {
+                    let glyphs =
+                        renderer.render(&words, glyph_height, Color::WHITE, GlyphFormat::Sized);
+                    for glyph in &glyphs {
+                        strip.push_glyph(glyph);
+                    }
                 }
+                TextPiece::Picture(sprite) => strip.push_sprite(sprite),
             }
-            left += u32::from(glyph.width);
         }
-        Self { width, height, lit }
+        strip
     }
 
-    fn is_lit(&self, column: i64, row: i64) -> bool {
-        if column < 0 || row < 0 || column >= i64::from(self.width) || row >= i64::from(self.height)
-        {
-            return false;
+    fn push_glyph(&mut self, glyph: &Glyph) {
+        let glyph_width = usize::from(glyph.width);
+        for column in 0..glyph_width {
+            let pixels = (0..self.height as usize)
+                .map(|row| {
+                    let lit = glyph.pixels.get(row * glyph_width + column).copied();
+                    if lit == Some(true) {
+                        StripPixel::Text
+                    } else {
+                        StripPixel::Dark
+                    }
+                })
+                .collect();
+            self.columns.push(pixels);
         }
-        self.lit[(row as u32 * self.width + column as u32) as usize]
+    }
+
+    fn push_sprite(&mut self, sprite: Sprite) {
+        let top = i64::from(self.height.saturating_sub(SPRITE_SIZE) / 2);
+        self.columns
+            .push(vec![StripPixel::Dark; self.height as usize]);
+        for column in 0..SPRITE_SIZE {
+            let pixels = (0..i64::from(self.height))
+                .map(|row| {
+                    u32::try_from(row - top)
+                        .ok()
+                        .and_then(|sprite_row| sprite.pixel(column, sprite_row))
+                        .map_or(StripPixel::Dark, StripPixel::Painted)
+                })
+                .collect();
+            self.columns.push(pixels);
+        }
+        self.columns
+            .push(vec![StripPixel::Dark; self.height as usize]);
+    }
+
+    pub(crate) fn width(&self) -> u32 {
+        u32::try_from(self.columns.len()).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn pixel(&self, column: i64, row: i64) -> StripPixel {
+        usize::try_from(column)
+            .ok()
+            .and_then(|column| self.columns.get(column))
+            .zip(usize::try_from(row).ok())
+            .and_then(|(pixels, row)| pixels.get(row).copied())
+            .unwrap_or(StripPixel::Dark)
     }
 }
 
+/// Frames of `text` (with optional `:shortcode:` sprites) scrolling along a sine wave.
 pub fn sine_scroller(
     text: &str,
     renderer: &TextRenderer,
@@ -87,12 +143,10 @@ pub fn sine_scroller(
     let panel_width = u32::from(panel.width);
     let panel_height = u32::from(panel.height);
     let text_height = ((panel_height as f32 * options.text_height_ratio).round() as u32).max(5);
-    let glyph_height = u8::try_from(text_height).unwrap_or(u8::MAX);
-    let glyphs = renderer.render(text, glyph_height, Color::WHITE, GlyphFormat::Sized);
-    let strip = TextStrip::from_glyphs(&glyphs, text_height);
+    let strip = PictureStrip::build(text, renderer, text_height);
     let amplitude = (panel_height - text_height) as f32 / 2.0;
     let resting_top = amplitude;
-    let travel = strip.width + panel_width;
+    let travel = strip.width() + panel_width;
     let frame_count = travel.div_ceil(options.scroll_step.max(1));
 
     (0..frame_count)
@@ -107,11 +161,15 @@ pub fn sine_scroller(
                 let hue = (strip_column as f32 / options.rainbow_length
                     + time * options.rainbow_speed)
                     .rem_euclid(1.0);
-                let color = rainbow(hue);
+                let text_color = rainbow(hue);
                 for panel_row in 0..panel_height {
                     let strip_row = (panel_row as f32 - top).round() as i64;
-                    if strip.is_lit(strip_column, strip_row) {
-                        picture.put_pixel(panel_column, panel_row, color);
+                    match strip.pixel(strip_column, strip_row) {
+                        StripPixel::Dark => {}
+                        StripPixel::Text => picture.put_pixel(panel_column, panel_row, text_color),
+                        StripPixel::Painted(color) => {
+                            picture.put_pixel(panel_column, panel_row, color);
+                        }
                     }
                 }
             }
@@ -124,7 +182,7 @@ pub fn sine_scroller(
 }
 
 /// Fully saturated colour at `hue` (0 to 1).
-fn rainbow(hue: f32) -> Rgb<u8> {
+pub(crate) fn rainbow(hue: f32) -> Rgb<u8> {
     let sector = hue * 6.0;
     let rising = sector.fract();
     let falling = 1.0 - rising;

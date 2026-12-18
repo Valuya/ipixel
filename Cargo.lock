@@ -928,6 +928,7 @@ dependencies = [
  "clap",
  "fontdb",
  "fontdue",
+ "gif",
  "gtk4",
  "image",
  "ipixel-bluetooth",
