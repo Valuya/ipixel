@@ -16,6 +16,7 @@ pub enum Sprite {
     Heart,
     Star,
     Ghost,
+    Doe,
 }
 
 /// One row of a sprite drawing, one symbol per pixel (see [`symbol_color`]).
@@ -63,6 +64,21 @@ const STAR: SpriteRows = [
     "...........",
 ];
 
+/// A doe seen from the side, facing left.
+const DOE: SpriteRows = [
+    "..N.N......",
+    "..NNN......",
+    ".NDNN......",
+    "DNNNN......",
+    "...NN......",
+    "...NNNNNNN.",
+    "...NNNNNNNW",
+    "...TTTTTTN.",
+    "...N.N..N.N",
+    "...N.N..N.N",
+    "...D.D..D.D",
+];
+
 const GHOST: SpriteRows = [
     "...MMMMM...",
     ".MMMMMMMMM.",
@@ -78,7 +94,13 @@ const GHOST: SpriteRows = [
 ];
 
 impl Sprite {
-    pub const ALL: [Sprite; 4] = [Sprite::CoolFace, Sprite::Heart, Sprite::Star, Sprite::Ghost];
+    pub const ALL: [Sprite; 5] = [
+        Sprite::CoolFace,
+        Sprite::Heart,
+        Sprite::Star,
+        Sprite::Ghost,
+        Sprite::Doe,
+    ];
 
     /// The name written between colons in a text, as in `:cool:`.
     pub fn shortcode(self) -> &'static str {
@@ -87,6 +109,7 @@ impl Sprite {
             Sprite::Heart => "heart",
             Sprite::Star => "star",
             Sprite::Ghost => "ghost",
+            Sprite::Doe => "doe",
         }
     }
 
@@ -102,6 +125,7 @@ impl Sprite {
             Sprite::Heart => &HEART,
             Sprite::Star => &STAR,
             Sprite::Ghost => &GHOST,
+            Sprite::Doe => &DOE,
         }
     }
 
@@ -123,6 +147,9 @@ fn symbol_color(symbol: u8) -> Option<Rgb<u8>> {
         b'P' => Some(Rgb([255, 150, 180])),
         b'M' => Some(Rgb([255, 60, 200])),
         b'B' => Some(Rgb([0, 90, 255])),
+        b'N' => Some(Rgb([170, 90, 25])),
+        b'T' => Some(Rgb([235, 170, 100])),
+        b'D' => Some(Rgb([70, 30, 5])),
         _ => None,
     }
 }
@@ -180,6 +207,7 @@ impl Sprite {
             Sprite::Heart => "\u{2764}\u{FE0F}",
             Sprite::Star => "⭐",
             Sprite::Ghost => "👻",
+            Sprite::Doe => "🦌",
         }
     }
 

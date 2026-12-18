@@ -45,7 +45,7 @@ cargo run --release --bin ipixel -- music --style 2
 ```
 
 Any emoji in a text is drawn as a small colour picture, taken from the system's colour emoji
-font (Noto Color Emoji); 😎 ❤️ ⭐ 👻 (also typed as `:cool:`, `:heart:`, `:star:`, `:ghost:`) use
+font (Noto Color Emoji); 😎 ❤️ ⭐ 👻 🦌 (also typed as `:cool:`, `:heart:`, `:star:`, `:ghost:`, `:doe:`) use
 hand-drawn pictures that read better at 16 pixels. Pictures go to the display as the
 protocol's emoji blocks, and `text --colors` paints the letters with a palette:
 
