@@ -1,0 +1,18 @@
+[package]
+name = "ipixel-client"
+description = "Session with an iPixel Color display: handshake, commands and acknowledged uploads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ipixel-protocol.workspace = true
+ipixel-bluetooth.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

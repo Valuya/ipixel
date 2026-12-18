@@ -1,0 +1,37 @@
+[package]
+name = "ipixel-desktop"
+description = "Drive an iPixel Color LED display from the desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ipixel"
+path = "src/main.rs"
+
+[[bin]]
+name = "ipixel-desktop"
+path = "src/bin/ipixel-desktop/main.rs"
+
+[dependencies]
+ipixel-protocol.workspace = true
+ipixel-bluetooth.workspace = true
+ipixel-client.workspace = true
+adw = { package = "libadwaita", version = "0.9", features = ["v1_8"] }
+anyhow.workspace = true
+async-channel = "2"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_18"] }
+clap = { version = "4", features = ["derive"] }
+fontdb = "0.23"
+fontdue = "0.9"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

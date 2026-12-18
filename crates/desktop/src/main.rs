@@ -1,0 +1,366 @@
+//! `ipixel`: drive an iPixel Color LED display from the command line.
+
+use ipixel_desktop::{media, text_render};
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Context;
+use clap::{Parser, Subcommand, ValueEnum};
+use ipixel_bluetooth::{Bluetooth, DisplayAddress};
+use ipixel_client::{DisplayClient, UploadProgress, local_now};
+use ipixel_protocol::command::{
+    Brightness, ClockStyle, Color, Command, HourFormat, PowerState, Slot,
+};
+use ipixel_protocol::text::{
+    HorizontalAlignment, TextColoring, TextEffect, TextStyle, VerticalAlignment, encode_text,
+};
+use ipixel_protocol::upload::{UploadKind, UploadTarget};
+
+const SCAN_DURATION: Duration = Duration::from_secs(5);
+
+#[derive(Parser)]
+#[command(version, about = "Drive an iPixel Color LED display over Bluetooth")]
+struct Arguments {
+    /// Display address (AA:BB:CC:DD:EE:FF); the first display found otherwise.
+    #[arg(long, global = true)]
+    address: Option<String>,
+    #[command(subcommand)]
+    action: Action,
+}
+
+#[derive(Subcommand)]
+enum Action {
+    /// List the displays in range.
+    Scan,
+    /// Connect and show the panel and firmware.
+    Info,
+    /// Turn the panel on or off.
+    Power { state: PowerArgument },
+    /// Set the brightness, 0 to 100.
+    Brightness { percentage: u8 },
+    /// Show a clock face.
+    Clock {
+        /// Clock face number, from 1.
+        #[arg(default_value_t = 1)]
+        style: u8,
+        #[arg(long)]
+        twelve_hours: bool,
+        #[arg(long)]
+        hide_date: bool,
+    },
+    /// Show a picture.
+    Image {
+        path: PathBuf,
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Show a GIF animation.
+    Animation {
+        path: PathBuf,
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Show a test pattern (gradient with a white border).
+    TestPattern {
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Show text, rendered with a system font.
+    Text {
+        text: String,
+        /// Text colour as RRGGBB.
+        #[arg(long, default_value = "FFFFFF")]
+        color: String,
+        #[arg(long, value_enum, default_value_t = EffectArgument::ScrollLeft)]
+        effect: EffectArgument,
+        /// Animation speed (the app defaults to 80).
+        #[arg(long, default_value_t = 80)]
+        speed: u8,
+        #[arg(long, default_value = "DejaVu Sans")]
+        font: String,
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Demo sine scroller: rainbow text riding a wave.
+    Sine {
+        text: String,
+        #[arg(long, default_value = "DejaVu Sans")]
+        font: String,
+        /// Write the animation to this GIF file as well.
+        #[arg(long)]
+        save: Option<PathBuf>,
+        #[command(flatten)]
+        placement: Placement,
+    },
+    /// Play stored slots in turn.
+    Play { slots: Vec<u8> },
+    /// Delete every stored program.
+    DeleteAll,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum EffectArgument {
+    Fixed,
+    ScrollLeft,
+    ScrollRight,
+    ScrollUp,
+    ScrollDown,
+    Blink,
+    Breath,
+    Snowflakes,
+    Laser,
+}
+
+impl From<EffectArgument> for TextEffect {
+    fn from(effect: EffectArgument) -> Self {
+        match effect {
+            EffectArgument::Fixed => Self::Fixed,
+            EffectArgument::ScrollLeft => Self::ScrollLeft,
+            EffectArgument::ScrollRight => Self::ScrollRight,
+            EffectArgument::ScrollUp => Self::ScrollUp,
+            EffectArgument::ScrollDown => Self::ScrollDown,
+            EffectArgument::Blink => Self::Blink,
+            EffectArgument::Breath => Self::Breath,
+            EffectArgument::Snowflakes => Self::Snowflakes,
+            EffectArgument::Laser => Self::Laser,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PowerArgument {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum, Default)]
+enum FitArgument {
+    #[default]
+    Contain,
+    Cover,
+    Stretch,
+}
+
+#[derive(clap::Args)]
+struct Placement {
+    /// Store in this slot instead of only showing it.
+    #[arg(long)]
+    slot: Option<u8>,
+    #[arg(long, value_enum, default_value_t)]
+    fit: FitArgument,
+}
+
+impl Placement {
+    fn target(&self) -> anyhow::Result<UploadTarget> {
+        Ok(match self.slot {
+            Some(number) => UploadTarget::Stored(Slot::new(number)?),
+            None => UploadTarget::Preview,
+        })
+    }
+
+    fn fit(&self) -> media::Fit {
+        match self.fit {
+            FitArgument::Contain => media::Fit::Contain,
+            FitArgument::Cover => media::Fit::Cover,
+            FitArgument::Stretch => media::Fit::Stretch,
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+    let arguments = Arguments::parse();
+    let bluetooth = Bluetooth::open().await.context("opening Bluetooth")?;
+
+    if let Action::Scan = arguments.action {
+        for display in bluetooth.scan(SCAN_DURATION).await? {
+            println!("{}  {}", display.address, display.name);
+        }
+        return Ok(());
+    }
+
+    let address = match &arguments.address {
+        Some(address) => DisplayAddress::new(address.as_str()),
+        None => {
+            let displays = bluetooth.scan(SCAN_DURATION).await?;
+            displays
+                .first()
+                .map(|display| display.address.clone())
+                .context("no display in range (is the phone app still connected?)")?
+        }
+    };
+    let client = DisplayClient::connect(&bluetooth, &address).await?;
+    let outcome = run(&client, arguments.action).await;
+    client.disconnect().await?;
+    outcome
+}
+
+async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
+    let panel = client.panel();
+    match action {
+        Action::Scan => {}
+        Action::Info => {
+            println!(
+                "display: {} ({})",
+                client.display().name,
+                client.display().address
+            );
+            println!(
+                "panel: {}x{} (LED type {:#04x}, chunks of {} bytes)",
+                panel.size.width, panel.size.height, panel.code.0, panel.upload_chunk_length
+            );
+            if let Some(info) = client.hardware_info() {
+                println!(
+                    "firmware: {} (kind {}), module {}.{:02}",
+                    info.microcontroller_version,
+                    info.microcontroller_kind,
+                    info.module_version.0,
+                    info.module_version.1
+                );
+            }
+            println!("glyph format: {:?}", client.glyph_format());
+        }
+        Action::Power { state } => {
+            let state = match state {
+                PowerArgument::On => PowerState::On,
+                PowerArgument::Off => PowerState::Off,
+            };
+            client.send(&Command::Power(state)).await?;
+        }
+        Action::Brightness { percentage } => {
+            client
+                .send(&Command::Brightness(Brightness::new(percentage)?))
+                .await?;
+        }
+        Action::Clock {
+            style,
+            twelve_hours,
+            hide_date,
+        } => {
+            let hour_format = if twelve_hours {
+                HourFormat::TwelveHours
+            } else {
+                HourFormat::TwentyFourHours
+            };
+            client
+                .send(&Command::Clock {
+                    style: ClockStyle::new(style)?,
+                    hour_format,
+                    show_date: !hide_date,
+                    today: local_now(),
+                })
+                .await?;
+        }
+        Action::Image { path, placement } => {
+            let picture = media::still_image(&path, panel.size, placement.fit())?;
+            upload(
+                client,
+                UploadKind::Image,
+                picture.as_raw(),
+                placement.target()?,
+            )
+            .await?;
+        }
+        Action::Animation { path, placement } => {
+            let gif = media::animation(&path, panel.size, placement.fit())?;
+            upload(client, UploadKind::Animation, &gif, placement.target()?).await?;
+        }
+        Action::TestPattern { placement } => {
+            let picture = media::test_pattern(panel.size);
+            upload(
+                client,
+                UploadKind::Image,
+                picture.as_raw(),
+                placement.target()?,
+            )
+            .await?;
+        }
+        Action::Text {
+            text,
+            color,
+            effect,
+            speed,
+            font,
+            placement,
+        } => {
+            let color = parse_color(&color)?;
+            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+                family: font,
+                bold: true,
+            })?;
+            let format = client.glyph_format();
+            let glyphs = renderer.render(&text, panel.default_glyph_height, color, format);
+            let style = TextStyle {
+                horizontal_alignment: HorizontalAlignment::Center,
+                vertical_alignment: VerticalAlignment::Center,
+                effect: effect.into(),
+                speed,
+                coloring: TextColoring::Solid(color),
+                background: Color::BLACK,
+            };
+            let border = panel.has_text_border.then(Default::default);
+            let blob = encode_text(&style, border, &glyphs, format)?;
+            upload(client, UploadKind::Text, &blob, placement.target()?).await?;
+        }
+        Action::Sine {
+            text,
+            font,
+            save,
+            placement,
+        } => {
+            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+                family: font,
+                bold: true,
+            })?;
+            let frames = ipixel_desktop::sine_scroller::sine_scroller(
+                &text,
+                &renderer,
+                panel.size,
+                Default::default(),
+            );
+            let gif = media::encode_animation(&frames)?;
+            eprintln!("{} frames, {} bytes", frames.len(), gif.len());
+            if let Some(path) = save {
+                std::fs::write(&path, &gif)?;
+            }
+            upload(client, UploadKind::Animation, &gif, placement.target()?).await?;
+        }
+        Action::Play { slots } => {
+            let slots = slots
+                .into_iter()
+                .map(Slot::new)
+                .collect::<Result<Vec<_>, _>>()?;
+            client.send(&Command::SelectPrograms(slots)).await?;
+        }
+        Action::DeleteAll => client.send(&Command::DeleteAllPrograms).await?,
+    }
+    Ok(())
+}
+
+async fn upload(
+    client: &DisplayClient,
+    kind: UploadKind,
+    data: &[u8],
+    target: UploadTarget,
+) -> anyhow::Result<()> {
+    client
+        .upload(kind, data, target, |progress: UploadProgress| {
+            eprintln!("chunk {}/{}", progress.sent_chunks, progress.total_chunks);
+        })
+        .await?;
+    Ok(())
+}
+
+fn parse_color(hexadecimal: &str) -> anyhow::Result<Color> {
+    let digits = hexadecimal.trim_start_matches('#');
+    anyhow::ensure!(
+        digits.len() == 6,
+        "colour must be RRGGBB, got {hexadecimal}"
+    );
+    let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&digits[range], 16);
+    Ok(Color::new(channel(0..2)?, channel(2..4)?, channel(4..6)?))
+}

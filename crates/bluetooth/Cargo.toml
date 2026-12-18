@@ -1,0 +1,17 @@
+[package]
+name = "ipixel-bluetooth"
+description = "BlueZ (D-Bus) transport for iPixel Color LED displays"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures-util.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zbus.workspace = true
