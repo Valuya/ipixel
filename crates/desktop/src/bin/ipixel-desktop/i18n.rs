@@ -76,6 +76,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Blink", "Clignote"),
     ("Bluetooth LED display", "Display LED Bluetooth"),
     ("Breathe", "Respire"),
+    ("Bold", "Gras"),
     ("Brightness", "Luminosité"),
     ("Cancel", "Annuler"),
     ("Canvas", "Toile"),
@@ -131,7 +132,19 @@ const FRENCH: &[(&str, &str)] = &[
     ),
     ("Programs deleted", "Programmes effacés"),
     ("Programs", "Programmes"),
-    ("Rainbow wave", "Vague arc-en-ciel"),
+    ("Sine wave", "Vague sinus"),
+    ("Wave colours", "Couleurs de la vague"),
+    ("Second colour", "Deuxième couleur"),
+    ("Rainbow", "Arc-en-ciel"),
+    ("Fire", "Feu"),
+    ("Ocean", "Océan"),
+    ("Candy", "Bonbons"),
+    ("Neon", "Néon"),
+    ("Forest", "Forêt"),
+    (
+        "Text colour to second colour",
+        "Couleur du texte vers la deuxième couleur",
+    ),
     ("Screen", "Écran"),
     ("Scroll down", "Descend"),
     ("Scroll left", "Défile vers la gauche"),
@@ -145,10 +158,6 @@ const FRENCH: &[(&str, &str)] = &[
     ("Show all", "Tout montrer"),
     ("Show the clock", "Afficher l'horloge"),
     ("Show the date", "Afficher la date"),
-    (
-        "Sine scroller drawn here and sent as an animation",
-        "Scroller sinus dessiné ici et envoyé comme animation",
-    ),
     (
         "Slots to cycle through (e.g. 1, 2, 3)",
         "Emplacements à faire tourner (ex. 1, 2, 3)",
@@ -182,8 +191,8 @@ const FRENCH: &[(&str, &str)] = &[
         "Ce que joue cet ordinateur anime l'égaliseur du display",
     ),
     (
-        "With the rainbow wave, :cool:, :heart:, :star: and :ghost: become pictures",
-        "Avec la vague arc-en-ciel, :cool:, :heart:, :star: et :ghost: deviennent des dessins",
+        "With the sine wave effect, :cool:, :heart:, :star: and :ghost: become pictures",
+        "Avec l'effet vague sinus, :cool:, :heart:, :star: et :ghost: deviennent des dessins",
     ),
 ];
 

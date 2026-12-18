@@ -26,6 +26,8 @@ The protocol was read from the official Android app; it is documented in
 cargo run --release --bin ipixel-desktop
 cargo run --release --bin ipixel -- text "Hello" --color FF8800
 cargo run --release --bin ipixel -- sine "Rainbow wave :cool: with sprites :heart:"
+cargo run --release --bin ipixel -- sine "Hot :star:" --colors fire
+cargo run --release --bin ipixel -- sine "Mine" --colors FF0000,FFFFFF,0000FF
 cargo run --release --bin ipixel -- cpu
 cargo run --release --bin ipixel -- music --style 2
 ```

@@ -13,18 +13,20 @@ use crate::media::AnimationFrame;
 use crate::pixel_art::{SPRITE_SIZE, Sprite, TextPiece, split_pieces};
 use crate::text_render::TextRenderer;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SineScrollerOptions {
+    /// Colours the letters cycle through along the text.
+    pub colors: WaveColors,
     /// Text height relative to the panel height (the rest is room for the wave).
     pub text_height_ratio: f32,
     /// Columns per sine period.
     pub wavelength: f32,
     /// Sine phase advance per frame, in periods.
     pub wave_speed: f32,
-    /// Columns per rainbow cycle.
-    pub rainbow_length: f32,
-    /// Rainbow advance per frame, in cycles.
-    pub rainbow_speed: f32,
+    /// Columns per colour cycle.
+    pub color_cycle_length: f32,
+    /// Colour cycle advance per frame, in cycles.
+    pub color_speed: f32,
     /// Pixels scrolled per frame.
     pub scroll_step: u32,
     pub frame_duration: Duration,
@@ -36,8 +38,9 @@ impl Default for SineScrollerOptions {
             text_height_ratio: 0.72,
             wavelength: 60.0,
             wave_speed: 0.07,
-            rainbow_length: 48.0,
-            rainbow_speed: 0.03,
+            colors: WaveColors::Rainbow,
+            color_cycle_length: 48.0,
+            color_speed: 0.03,
             scroll_step: 2,
             frame_duration: Duration::from_millis(45),
         }
@@ -158,10 +161,9 @@ pub fn sine_scroller(
                 let strip_column = i64::from(panel_column + scroll) - i64::from(panel_width);
                 let phase = strip_column as f32 / options.wavelength + time * options.wave_speed;
                 let top = resting_top + amplitude * (phase * TAU).sin();
-                let hue = (strip_column as f32 / options.rainbow_length
-                    + time * options.rainbow_speed)
-                    .rem_euclid(1.0);
-                let text_color = rainbow(hue);
+                let cycle =
+                    strip_column as f32 / options.color_cycle_length + time * options.color_speed;
+                let text_color = options.colors.color_at(cycle);
                 for panel_row in 0..panel_height {
                     let strip_row = (panel_row as f32 - top).round() as i64;
                     match strip.pixel(strip_column, strip_row) {
@@ -179,6 +181,106 @@ pub fn sine_scroller(
             }
         })
         .collect()
+}
+
+/// How the letters of a wave are coloured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaveColors {
+    /// Every hue, in turn.
+    Rainbow,
+    /// These colours in turn, blended into each other (one colour: plain).
+    Cycle(Vec<Rgb<u8>>),
+}
+
+impl WaveColors {
+    /// The colour `cycle` cycles along (only the fractional part matters).
+    pub fn color_at(&self, cycle: f32) -> Rgb<u8> {
+        let position = cycle.rem_euclid(1.0);
+        match self {
+            WaveColors::Rainbow => rainbow(position),
+            WaveColors::Cycle(colors) => match colors.as_slice() {
+                [] => Rgb([255, 255, 255]),
+                [only] => *only,
+                colors => {
+                    let scaled = position * colors.len() as f32;
+                    let index = (scaled as usize).min(colors.len() - 1);
+                    let next = colors[(index + 1) % colors.len()];
+                    blend(colors[index], next, scaled.fract())
+                }
+            },
+        }
+    }
+}
+
+/// Ready-made colour sets for the wave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WavePalette {
+    Rainbow,
+    Fire,
+    Ocean,
+    Candy,
+    Neon,
+    Forest,
+}
+
+impl WavePalette {
+    pub const ALL: [WavePalette; 6] = [
+        WavePalette::Rainbow,
+        WavePalette::Fire,
+        WavePalette::Ocean,
+        WavePalette::Candy,
+        WavePalette::Neon,
+        WavePalette::Forest,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            WavePalette::Rainbow => "rainbow",
+            WavePalette::Fire => "fire",
+            WavePalette::Ocean => "ocean",
+            WavePalette::Candy => "candy",
+            WavePalette::Neon => "neon",
+            WavePalette::Forest => "forest",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<WavePalette> {
+        Self::ALL.into_iter().find(|palette| palette.name() == name)
+    }
+
+    pub fn colors(self) -> WaveColors {
+        let cycle =
+            |colors: &[[u8; 3]]| WaveColors::Cycle(colors.iter().map(|rgb| Rgb(*rgb)).collect());
+        match self {
+            WavePalette::Rainbow => WaveColors::Rainbow,
+            WavePalette::Fire => cycle(&[[255, 20, 0], [255, 120, 0], [255, 220, 0], [255, 90, 0]]),
+            WavePalette::Ocean => {
+                cycle(&[[0, 40, 255], [0, 170, 255], [0, 255, 200], [0, 110, 255]])
+            }
+            WavePalette::Candy => cycle(&[
+                [255, 60, 170],
+                [255, 170, 220],
+                [170, 90, 255],
+                [255, 255, 255],
+            ]),
+            WavePalette::Neon => {
+                cycle(&[[255, 0, 255], [0, 255, 255], [180, 255, 0], [255, 0, 120]])
+            }
+            WavePalette::Forest => {
+                cycle(&[[0, 180, 40], [140, 255, 0], [255, 200, 0], [0, 255, 120]])
+            }
+        }
+    }
+}
+
+fn blend(from: Rgb<u8>, to: Rgb<u8>, share: f32) -> Rgb<u8> {
+    let mut mixed = [0; 3];
+    for (channel, value) in mixed.iter_mut().enumerate() {
+        let start = f32::from(from.0[channel]);
+        let end = f32::from(to.0[channel]);
+        *value = (start + (end - start) * share).round() as u8;
+    }
+    Rgb(mixed)
 }
 
 /// Fully saturated colour at `hue` (0 to 1).
@@ -206,5 +308,16 @@ mod tests {
     fn rainbow_starts_red_and_passes_through_green() {
         assert_eq!(rainbow(0.0), Rgb([255, 0, 0]));
         assert_eq!(rainbow(2.0 / 6.0), Rgb([0, 255, 0]));
+    }
+
+    #[test]
+    fn colour_cycles_blend_and_wrap() {
+        let colors = WaveColors::Cycle(vec![Rgb([0, 0, 0]), Rgb([200, 100, 0])]);
+        assert_eq!(colors.color_at(0.25), Rgb([100, 50, 0]));
+        assert_eq!(colors.color_at(1.0), Rgb([0, 0, 0]));
+        assert_eq!(
+            WaveColors::Cycle(vec![Rgb([1, 2, 3])]).color_at(0.7),
+            Rgb([1, 2, 3])
+        );
     }
 }

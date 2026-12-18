@@ -1,5 +1,6 @@
 //! `ipixel`: drive an iPixel Color LED display from the command line.
 
+use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette};
 use ipixel_desktop::{cpu_gauge, media, music, text_render};
 
 use std::path::PathBuf;
@@ -87,6 +88,9 @@ enum Action {
     /// Demo sine scroller: rainbow text riding a wave.
     Sine {
         text: String,
+        /// Palette (rainbow, fire, ocean, candy, neon, forest) or colours as RRGGBB,RRGGBB,…
+        #[arg(long, default_value = "rainbow")]
+        colors: String,
         #[arg(long, default_value = "DejaVu Sans")]
         font: String,
         /// Write the animation to this GIF file as well.
@@ -381,6 +385,7 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
         }
         Action::Sine {
             text,
+            colors,
             font,
             save,
             placement,
@@ -393,7 +398,10 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
                 &text,
                 &renderer,
                 panel.size,
-                Default::default(),
+                SineScrollerOptions {
+                    colors: parse_wave_colors(&colors)?,
+                    ..Default::default()
+                },
             );
             let gif = media::encode_animation(&frames)?;
             eprintln!("{} frames, {} bytes", frames.len(), gif.len());
@@ -554,4 +562,18 @@ fn parse_time(text: &str) -> anyhow::Result<(u8, u8)> {
     let minute: u8 = minute.parse().context("minute")?;
     anyhow::ensure!(hour < 24 && minute < 60, "no such time: {text}");
     Ok((hour, minute))
+}
+
+fn parse_wave_colors(text: &str) -> anyhow::Result<WaveColors> {
+    if let Some(palette) = WavePalette::from_name(text) {
+        return Ok(palette.colors());
+    }
+    let colors = text
+        .split(',')
+        .map(|part| {
+            let color = parse_color(part.trim())?;
+            Ok(image::Rgb([color.red, color.green, color.blue]))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(WaveColors::Cycle(colors))
 }

@@ -4,9 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
+use image::Rgb;
 use ipixel_desktop::content::{TextProgram, render_text, text_preview};
 use ipixel_desktop::media;
-use ipixel_desktop::sine_scroller::sine_scroller;
+use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
 use ipixel_protocol::command::{Color, Command};
 use ipixel_protocol::text::TextEffect;
@@ -21,13 +22,13 @@ use crate::widgets::{
 };
 
 const DEFAULT_TEXT: &str = "Hello :cool:";
-const DEFAULT_FONT: &str = "DejaVu Sans Bold 12";
+const DEFAULT_FONT_FAMILY: &str = "DejaVu Sans";
 const DEFAULT_COLOR: Color = Color::new(0x00, 0xC8, 0xFF);
 const DEFAULT_SPEED: f64 = 80.0;
 const MAXIMUM_SPEED: f64 = 100.0;
 const SCROLL_LEFT_INDEX: u32 = 1;
 /// Labels in the order of [`TextEffect::ALL`].
-const EFFECT_LABELS: [&str; 9] = [
+const EFFECT_LABELS: [&str; 10] = [
     "Still",
     "Scroll left",
     "Scroll right",
@@ -37,7 +38,24 @@ const EFFECT_LABELS: [&str; 9] = [
     "Breathe",
     "Snowflakes",
     "Laser",
+    "Sine wave",
 ];
+/// Position of "Sine wave": our sine scroller, not one of the display's effects.
+const SINE_WAVE_INDEX: u32 = 9;
+/// Wave colour choices: the palettes of [`WavePalette::ALL`], then these two.
+const WAVE_COLOR_LABELS: [&str; 8] = [
+    "Rainbow",
+    "Fire",
+    "Ocean",
+    "Candy",
+    "Neon",
+    "Forest",
+    "Text colour",
+    "Text colour to second colour",
+];
+const TEXT_COLOR_INDEX: u32 = 6;
+const GRADIENT_INDEX: u32 = 7;
+const DEFAULT_SECOND_COLOR: Color = Color::new(0xFF, 0x30, 0xC0);
 
 struct TextControls {
     entry: adw::EntryRow,
@@ -45,11 +63,13 @@ struct TextControls {
     background: gtk::ColorDialogButton,
     effect: adw::ComboRow,
     speed: adw::SpinRow,
-    font: gtk::FontDialogButton,
+    font: gtk::DropDown,
+    bold: adw::SwitchRow,
+    wave_colors: adw::ComboRow,
+    second_color: gtk::ColorDialogButton,
+    second_color_row: adw::ActionRow,
     preview: LedView,
     renderer: RefCell<Option<(String, TextRenderer)>>,
-    /// Rainbow sine scroller instead of the display's own text effects.
-    wave: adw::SwitchRow,
 }
 
 impl TextControls {
@@ -67,17 +87,41 @@ impl TextControls {
         }
     }
 
+    fn is_sine_wave(&self) -> bool {
+        self.effect.selected() == SINE_WAVE_INDEX
+    }
+
+    fn wave_options(&self) -> SineScrollerOptions {
+        let rgb = |color: Color| Rgb([color.red, color.green, color.blue]);
+        let text_color = rgb(color_from_rgba(&self.color.rgba()));
+        let selected = self.wave_colors.selected();
+        let colors = match selected {
+            TEXT_COLOR_INDEX => WaveColors::Cycle(vec![text_color]),
+            GRADIENT_INDEX => WaveColors::Cycle(vec![
+                text_color,
+                rgb(color_from_rgba(&self.second_color.rgba())),
+            ]),
+            _ => WavePalette::ALL
+                .get(usize::try_from(selected).unwrap_or(0))
+                .copied()
+                .unwrap_or(WavePalette::Rainbow)
+                .colors(),
+        };
+        SineScrollerOptions {
+            colors,
+            ..Default::default()
+        }
+    }
+
     fn font_choice(&self) -> FontChoice {
-        let description = self
-            .font
-            .font_desc()
-            .unwrap_or_else(|| gtk::pango::FontDescription::from_string(DEFAULT_FONT));
         FontChoice {
-            family: description
-                .family()
-                .map(|family| family.to_string())
+            family: self
+                .font
+                .selected_item()
+                .and_downcast::<gtk::StringObject>()
+                .map(|family| family.string().to_string())
                 .unwrap_or_else(|| FontChoice::default().family),
-            bold: description.weight() >= gtk::pango::Weight::Semibold,
+            bold: self.bold.is_active(),
         }
     }
 
@@ -117,26 +161,28 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     let background = color_button(Color::BLACK);
     let background_row = adw::ActionRow::builder().title(tr("Background")).build();
     background_row.add_suffix(&background);
-    let font = gtk::FontDialogButton::new(Some(gtk::FontDialog::new()));
-    font.set_level(gtk::FontLevel::Face);
-    font.set_font_desc(&gtk::pango::FontDescription::from_string(DEFAULT_FONT));
-    font.set_valign(gtk::Align::Center);
+    let font = font_drop_down();
     let font_row = adw::ActionRow::builder()
         .title(tr("Font"))
         .subtitle(tr("The display has no font: the text is drawn here"))
         .build();
     font_row.add_suffix(&font);
+    let bold = adw::SwitchRow::builder()
+        .title(tr("Bold"))
+        .active(true)
+        .build();
 
     let appearance = adw::PreferencesGroup::builder()
         .title(tr("Text"))
         .description(tr(
-            "With the rainbow wave, :cool:, :heart:, :star: and :ghost: become pictures",
+            "With the sine wave effect, :cool:, :heart:, :star: and :ghost: become pictures",
         ))
         .build();
     appearance.add(&entry);
     appearance.add(&color_row);
     appearance.add(&background_row);
     appearance.add(&font_row);
+    appearance.add(&bold);
     column.append(&appearance);
 
     let effect_labels = EFFECT_LABELS.map(tr);
@@ -149,11 +195,13 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         .build();
     animation.add(&effect);
     animation.add(&speed);
-    let wave = adw::SwitchRow::builder()
-        .title(tr("Rainbow wave"))
-        .subtitle(tr("Sine scroller drawn here and sent as an animation"))
-        .build();
-    animation.add(&wave);
+    let wave_color_labels = WAVE_COLOR_LABELS.map(tr);
+    let wave_colors = combo_row(tr("Wave colours"), &wave_color_labels, 0);
+    let second_color = color_button(DEFAULT_SECOND_COLOR);
+    let second_color_row = adw::ActionRow::builder().title(tr("Second colour")).build();
+    second_color_row.add_suffix(&second_color);
+    animation.add(&wave_colors);
+    animation.add(&second_color_row);
     column.append(&animation);
 
     let send = SendControls::new(tr("Show"));
@@ -166,9 +214,12 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         effect,
         speed,
         font,
+        bold,
+        wave_colors,
+        second_color,
+        second_color_row,
         preview,
         renderer: RefCell::new(None),
-        wave,
     });
 
     let refresh = {
@@ -208,22 +259,52 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     }
     {
         let changed = Rc::clone(&changed);
-        controls.font.connect_font_desc_notify(move |_| changed());
+        controls.font.connect_selected_notify(move |_| changed());
     }
     {
         let changed = Rc::clone(&changed);
-        controls.effect.connect_selected_notify(move |_| changed());
+        controls.bold.connect_active_notify(move |_| changed());
     }
     {
         let changed = Rc::clone(&changed);
-        let effect = controls.effect.clone();
         let speed = controls.speed.clone();
-        controls.wave.connect_active_notify(move |wave| {
-            // The display's own effect and speed do not apply to the wave.
-            effect.set_sensitive(!wave.is_active());
-            speed.set_sensitive(!wave.is_active());
+        controls.effect.connect_selected_notify(move |effect| {
+            // The display's own speed does not apply to the sine wave.
+            speed.set_sensitive(effect.selected() != SINE_WAVE_INDEX);
             changed();
         });
+    }
+    {
+        let changed = Rc::clone(&changed);
+        controls
+            .wave_colors
+            .connect_selected_notify(move |_| changed());
+    }
+    {
+        let changed = Rc::clone(&changed);
+        controls
+            .second_color
+            .connect_rgba_notify(move |_| changed());
+    }
+    {
+        // Wave colours only matter for the sine wave, the second colour only for a gradient.
+        let controls_for_visibility = Rc::clone(&controls);
+        let update_visibility = move || {
+            let wave = controls_for_visibility.is_sine_wave();
+            controls_for_visibility.wave_colors.set_visible(wave);
+            controls_for_visibility.second_color_row.set_visible(
+                wave && controls_for_visibility.wave_colors.selected() == GRADIENT_INDEX,
+            );
+        };
+        update_visibility();
+        let update_on_effect = Rc::new(update_visibility);
+        let update_on_colors = Rc::clone(&update_on_effect);
+        controls
+            .effect
+            .connect_selected_notify(move |_| update_on_effect());
+        controls
+            .wave_colors
+            .connect_selected_notify(move |_| update_on_colors());
     }
     {
         let refresh = Rc::clone(&refresh);
@@ -258,13 +339,13 @@ fn refresh_preview(controls: &TextControls, state: &SharedState) {
         return;
     };
     let program = controls.program();
-    if controls.wave.is_active() {
+    if controls.is_sine_wave() {
         if let Some(frames) = controls.with_renderer(|renderer| {
             sine_scroller(
                 &program.text,
                 renderer,
                 display.panel.size,
-                Default::default(),
+                controls.wave_options(),
             )
         }) {
             controls.preview.play(frames);
@@ -296,13 +377,13 @@ fn send_text(controls: &TextControls, state: &SharedState, store: bool, slot_num
         Ok(target) => target,
         Err(message) => return state.toast(&message),
     };
-    if controls.wave.is_active() {
+    if controls.is_sine_wave() {
         let animation = controls.with_renderer(|renderer| {
             let frames = sine_scroller(
                 &program.text,
                 renderer,
                 display.panel.size,
-                Default::default(),
+                controls.wave_options(),
             );
             media::encode_animation(&frames)
         });
@@ -323,4 +404,35 @@ fn send_text(controls: &TextControls, state: &SharedState, store: bool, slot_num
         Some(Err(error)) => state.toast(&error.to_string()),
         None => state.toast(tr("Font not found")),
     }
+}
+
+/// A searchable list of the installed font families: plain names, so scrolling stays
+/// fast (the GTK font dialog draws a sample of every font).
+fn font_drop_down() -> gtk::DropDown {
+    let context = gtk::Label::new(None).pango_context();
+    let mut families: Vec<String> = context
+        .list_families()
+        .iter()
+        .map(|family| family.name().to_string())
+        .collect();
+    families.sort_by_key(|family| family.to_lowercase());
+    families.dedup();
+    let names: Vec<&str> = families.iter().map(String::as_str).collect();
+    let model = gtk::StringList::new(&names);
+    let expression = gtk::PropertyExpression::new(
+        gtk::StringObject::static_type(),
+        None::<gtk::Expression>,
+        "string",
+    );
+    let drop_down = gtk::DropDown::new(Some(model), Some(expression));
+    drop_down.set_enable_search(true);
+    drop_down.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
+    drop_down.set_valign(gtk::Align::Center);
+    if let Some(position) = families
+        .iter()
+        .position(|family| family == DEFAULT_FONT_FAMILY)
+    {
+        drop_down.set_selected(u32::try_from(position).unwrap_or(0));
+    }
+    drop_down
 }
