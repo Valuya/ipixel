@@ -418,6 +418,7 @@ fn font_drop_down() -> gtk::DropDown {
     drop_down.set_enable_search(true);
     drop_down.set_search_match_mode(gtk::StringFilterMatchMode::Substring);
     drop_down.set_valign(gtk::Align::Center);
+    drop_down.set_list_factory(Some(&font_sample_factory()));
     if let Some(position) = families
         .iter()
         .position(|family| family == DEFAULT_FONT_FAMILY)
@@ -426,3 +427,59 @@ fn font_drop_down() -> gtk::DropDown {
     }
     drop_down
 }
+
+/// Rows of the font list: the family name written in that family, and the plain name
+/// under it (symbol fonts draw no letters). Only visible rows exist, recycled while
+/// scrolling, so the list stays fast.
+fn font_sample_factory() -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let sample = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let name = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        let row = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .margin_top(2)
+            .margin_bottom(2)
+            .build();
+        row.append(&sample);
+        row.append(&name);
+        item.set_child(Some(&row));
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        let Some(family) = item.item().and_downcast::<gtk::StringObject>() else {
+            return;
+        };
+        let Some(row) = item.child().and_downcast::<gtk::Box>() else {
+            return;
+        };
+        let family = family.string();
+        if let Some(sample) = row.first_child().and_downcast::<gtk::Label>() {
+            let mut description = gtk::pango::FontDescription::new();
+            description.set_family(&family);
+            description.set_size(FONT_SAMPLE_SIZE * gtk::pango::SCALE);
+            let attributes = gtk::pango::AttrList::new();
+            attributes.insert(gtk::pango::AttrFontDesc::new(&description));
+            sample.set_attributes(Some(&attributes));
+            sample.set_label(&family);
+        }
+        if let Some(name) = row.last_child().and_downcast::<gtk::Label>() {
+            name.set_label(&family);
+        }
+    });
+    factory
+}
+
+/// Points; a bit larger than the interface text, so the letters can be told apart.
+const FONT_SAMPLE_SIZE: i32 = 14;
