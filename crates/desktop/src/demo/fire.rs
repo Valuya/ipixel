@@ -169,8 +169,10 @@ const LETTER_HEAT: f32 = 0.88;
 /// Rows between the letters and the bottom edge.
 const LETTER_BOTTOM_MARGIN: u32 = 1;
 const TALLEST_LETTERS: u32 = 12;
+/// Text that does not fit at this height burns in several parts, one after the other.
+const SMALLEST_LETTERS: u32 = 10;
 
-/// Frames of each word, in turn, revealed by a blaze that burns down and leaves it glowing.
+/// Frames of each word, in turn (cut in parts when too long), revealed by a blaze that burns down and leaves it glowing.
 pub fn burning_text(
     words: &[String],
     renderer: &TextRenderer,
@@ -181,8 +183,11 @@ pub fn burning_text(
     let mut random = SeededRandom::new(1666);
     let mut field = FireField::new(panel);
     let mut frames = Vec::new();
-    for word in words {
-        let layout = FittedWord::build(word, renderer, panel, TALLEST_LETTERS);
+    let parts = words
+        .iter()
+        .flat_map(|word| FittedWord::split_to_fit(word, renderer, panel, SMALLEST_LETTERS));
+    for part in parts {
+        let layout = FittedWord::build(&part, renderer, panel, TALLEST_LETTERS);
         let left = (u32::from(panel.width).saturating_sub(layout.strip.width()) / 2) as i64;
         let top =
             u32::from(panel.height).saturating_sub(layout.height + LETTER_BOTTOM_MARGIN) as i64;

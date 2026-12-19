@@ -14,6 +14,7 @@ pub use spinning_text::spinning_text;
 use image::Rgb;
 use ipixel_protocol::panel::PanelSize;
 
+use crate::emoji::{ZERO_WIDTH_JOINER, extends_emoji};
 use crate::media::AnimationFrame;
 use crate::sine_scroller::{PictureStrip, WaveColors};
 use crate::text_render::TextRenderer;
@@ -130,6 +131,69 @@ impl FittedWord {
             height -= 1;
         }
     }
+
+    /// Whether `text` fits between the margins at `height` rows.
+    fn fits(text: &str, renderer: &TextRenderer, panel: PanelSize, height: u32) -> bool {
+        let room = u32::from(panel.width).saturating_sub(2 * Self::SIDE_MARGIN);
+        PictureStrip::build(text, renderer, height).width() <= room
+    }
+
+    /// `text` cut into parts that each fit the panel at `height` rows: between words, and
+    /// inside a word only when it is too long on its own.
+    pub(crate) fn split_to_fit(
+        text: &str,
+        renderer: &TextRenderer,
+        panel: PanelSize,
+        height: u32,
+    ) -> Vec<String> {
+        let fits = |candidate: &str| Self::fits(candidate, renderer, panel, height);
+        let mut parts = Vec::new();
+        let mut current = String::new();
+        for word in text.split_whitespace() {
+            let joined = if current.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{current} {word}")
+            };
+            if fits(&joined) {
+                current = joined;
+                continue;
+            }
+            if !current.is_empty() {
+                parts.push(std::mem::take(&mut current));
+            }
+            if fits(word) {
+                current = word.to_owned();
+                continue;
+            }
+            for cluster in character_clusters(word) {
+                let longer = format!("{current}{cluster}");
+                if current.is_empty() || fits(&longer) {
+                    current = longer;
+                } else {
+                    parts.push(std::mem::replace(&mut current, cluster));
+                }
+            }
+        }
+        if !current.is_empty() {
+            parts.push(current);
+        }
+        parts
+    }
+}
+
+/// The characters of `word`, an emoji kept whole with its modifiers and joined parts.
+fn character_clusters(word: &str) -> Vec<String> {
+    let mut clusters: Vec<String> = Vec::new();
+    let mut joining = false;
+    for character in word.chars() {
+        match clusters.last_mut() {
+            Some(last) if joining || extends_emoji(character) => last.push(character),
+            _ => clusters.push(character.to_string()),
+        }
+        joining = character == ZERO_WIDTH_JOINER;
+    }
+    clusters
 }
 
 /// `color` with every channel multiplied by `factor` (clamped to the channel range).
@@ -142,6 +206,14 @@ pub(crate) fn scaled(color: Rgb<u8>, factor: f32) -> Rgb<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clusters_keep_emoji_sequences_whole() {
+        assert_eq!(character_clusters("ab"), ["a", "b"]);
+        assert_eq!(character_clusters("a❤️b"), ["a", "❤️", "b"]);
+        assert_eq!(character_clusters("👩‍🚀!"), ["👩‍🚀", "!"]);
+        assert_eq!(character_clusters("👍🏽"), ["👍🏽"]);
+    }
 
     #[test]
     fn seeded_random_repeats_and_stays_in_range() {

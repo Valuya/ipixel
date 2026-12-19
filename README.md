@@ -57,7 +57,8 @@ The app's Demos page shows them too, with the words and palette to choose, the s
 the time to send. Ready-made demo animations: three lit cubes tumbling over stars, a game of falling blocks
 played by a small built-in player (the well lies on its side, pieces fall to the left), fire,
 words on a sign that turns in 3D, one word per face, and words revealed by a blaze that
-burns down and leaves them glowing, one word per blaze:
+burns down and leaves them glowing, one word per blaze (a text too long for the panel burns
+in several parts):
 
 ```sh
 cargo run --release --bin ipixel -- demo cubes --slot 1
