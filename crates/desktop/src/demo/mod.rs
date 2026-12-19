@@ -14,10 +14,11 @@ pub use spinning_text::spinning_text;
 use image::Rgb;
 use ipixel_protocol::panel::PanelSize;
 
-use crate::sine_scroller::PictureStrip;
+use crate::media::AnimationFrame;
+use crate::sine_scroller::{PictureStrip, WaveColors};
 use crate::text_render::TextRenderer;
 
-/// Every demo, as the command line names them.
+/// Every demo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Demo {
     Cubes,
@@ -25,6 +26,52 @@ pub enum Demo {
     Fire,
     SpinningText,
     BurningText,
+}
+
+impl Demo {
+    pub const ALL: [Demo; 5] = [
+        Demo::Cubes,
+        Demo::FallingBlocks,
+        Demo::Fire,
+        Demo::SpinningText,
+        Demo::BurningText,
+    ];
+
+    /// Whether the demo shows words of the user's.
+    pub fn uses_words(self) -> bool {
+        matches!(self, Demo::SpinningText | Demo::BurningText)
+    }
+
+    /// Whether the demo colours its letters with a palette.
+    pub fn uses_palette(self) -> bool {
+        self == Demo::SpinningText
+    }
+
+    /// The demo's frames; `words` and `colors` only matter to the demos that use them.
+    pub fn frames(
+        self,
+        words: &[String],
+        colors: &WaveColors,
+        renderer: &TextRenderer,
+        panel: PanelSize,
+    ) -> Vec<AnimationFrame> {
+        match self {
+            Demo::Cubes => spinning_cubes(panel),
+            Demo::FallingBlocks => falling_blocks(panel),
+            Demo::Fire => fire(panel),
+            Demo::SpinningText => spinning_text(words, renderer, panel, colors),
+            Demo::BurningText => burning_text(words, renderer, panel),
+        }
+    }
+}
+
+/// Words typed as one text, separated by `|`, empty ones dropped.
+pub fn split_words(text: &str) -> Vec<String> {
+    text.split('|')
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A small deterministic random source, so a demo looks the same every time it is made.

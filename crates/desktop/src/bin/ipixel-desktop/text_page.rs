@@ -29,7 +29,6 @@ const DEFAULT_FONT_FAMILY: &str = "DejaVu Sans";
 const DEFAULT_COLOR: Color = Color::new(0x00, 0xC8, 0xFF);
 const DEFAULT_SPEED: f64 = 80.0;
 const MAXIMUM_SPEED: f64 = 100.0;
-const SCROLL_LEFT_INDEX: u32 = 1;
 /// Labels in the order of [`TextEffect::ALL`].
 const EFFECT_LABELS: [&str; 10] = [
     "Still",
@@ -164,10 +163,12 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     column.append(&appearance);
 
     let effect_labels = EFFECT_LABELS.map(tr);
-    let effect = combo_row(tr("Effect"), &effect_labels, SCROLL_LEFT_INDEX);
+    let effect = combo_row(tr("Effect"), &effect_labels, SINE_WAVE_INDEX);
     let speed = adw::SpinRow::with_range(1.0, MAXIMUM_SPEED, 1.0);
     speed.set_title(tr("Speed"));
     speed.set_value(DEFAULT_SPEED);
+    // The display's own speed does not apply to the default sine wave.
+    speed.set_sensitive(false);
     let animation = adw::PreferencesGroup::builder()
         .title(tr("Animation"))
         .build();

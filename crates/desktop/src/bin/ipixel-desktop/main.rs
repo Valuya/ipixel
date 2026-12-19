@@ -1,6 +1,7 @@
 //! `ipixel-desktop`: a GTK4/libadwaita app to drive an iPixel Color LED display.
 
 mod clock_page;
+mod demo_page;
 mod drawing_page;
 mod i18n;
 mod image_page;

@@ -53,7 +53,8 @@ protocol's emoji blocks, and `text --colors` paints the letters with a palette:
 cargo run --release --bin ipixel -- text "Hi :cool: :heart:" --colors rainbow
 ```
 
-Ready-made demo animations: three lit cubes tumbling over stars, a game of falling blocks
+The app's Demos page shows them too, with the words and palette to choose, the size and
+the time to send. Ready-made demo animations: three lit cubes tumbling over stars, a game of falling blocks
 played by a small built-in player (the well lies on its side, pieces fall to the left), fire,
 words on a sign that turns in 3D, one word per face, and words revealed by a blaze that
 burns down and leaves them glowing, one word per blaze:

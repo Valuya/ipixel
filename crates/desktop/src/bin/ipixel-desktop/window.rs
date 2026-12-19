@@ -9,7 +9,9 @@ use ipixel_protocol::upload::{UploadKind, UploadTarget};
 use crate::i18n::{tr, tr_with};
 use crate::session::{self, DisplaySummary, Event, Request};
 use crate::state::{AppState, SharedState};
-use crate::{clock_page, drawing_page, image_page, music_page, settings_page, text_page};
+use crate::{
+    clock_page, demo_page, drawing_page, image_page, music_page, settings_page, text_page,
+};
 
 const WINDOW_WIDTH: i32 = 980;
 const WINDOW_HEIGHT: i32 = 760;
@@ -65,6 +67,13 @@ fn build_shell(
         "image",
         tr("Image"),
         "image-x-generic-symbolic",
+    );
+    add_view(
+        &views,
+        demo_page::build(state),
+        "demos",
+        tr("Demos"),
+        "applications-games-symbolic",
     );
     add_view(
         &views,

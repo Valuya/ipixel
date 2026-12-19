@@ -52,6 +52,19 @@ fn french(english: &str) -> Option<&'static str> {
 
 /// English text and its French translation.
 const FRENCH: &[(&str, &str)] = &[
+    ("Demos", "Démos"),
+    ("Demo", "Démo"),
+    ("3D cubes", "Cubes 3D"),
+    ("Falling blocks", "Blocs qui tombent"),
+    ("Spinning text", "Texte qui tourne"),
+    ("Words in flames", "Mots dans les flammes"),
+    ("Words, separated by |", "Mots, séparés par |"),
+    ("Size", "Taille"),
+    ("Font not found: {0}", "Police introuvable : {0}"),
+    (
+        "{0} s of animation, {1} KB, about {2} s to send",
+        "{0} s d'animation, {1} Ko, environ {2} s d'envoi",
+    ),
     ("Image", "Image"),
     ("Animation", "Animation"),
     ("Text", "Texte"),

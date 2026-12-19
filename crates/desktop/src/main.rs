@@ -690,27 +690,16 @@ fn demo_frames(
     font: &str,
     panel: PanelSize,
 ) -> anyhow::Result<Vec<media::AnimationFrame>> {
-    Ok(match demo {
-        Demo::Cubes => demo::spinning_cubes(panel),
-        Demo::FallingBlocks => demo::falling_blocks(panel),
-        Demo::Fire => demo::fire(panel),
-        Demo::SpinningText => {
-            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
-                family: font.to_owned(),
-                bold: true,
-            })?;
-            let words: Vec<String> = text.split('|').map(str::to_owned).collect();
-            demo::spinning_text(&words, &renderer, panel, &parse_wave_colors(colors)?)
-        }
-        Demo::BurningText => {
-            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
-                family: font.to_owned(),
-                bold: true,
-            })?;
-            let words: Vec<String> = text.split('|').map(str::to_owned).collect();
-            demo::burning_text(&words, &renderer, panel)
-        }
-    })
+    let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+        family: font.to_owned(),
+        bold: true,
+    })?;
+    Ok(demo.frames(
+        &demo::split_words(text),
+        &parse_wave_colors(colors)?,
+        &renderer,
+        panel,
+    ))
 }
 
 fn parse_wave_colors(text: &str) -> anyhow::Result<WaveColors> {
