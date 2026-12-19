@@ -146,6 +146,15 @@ const FRENCH: &[(&str, &str)] = &[
     ("Programs deleted", "Programmes effacés"),
     ("Programs", "Programmes"),
     ("Sine wave", "Vague sinus"),
+    ("Path", "Trajectoire"),
+    ("Flat", "Plate"),
+    ("Around a drum", "Autour d’un cylindre"),
+    ("Twister", "Twister"),
+    ("Depth wave", "Vague en profondeur"),
+    (
+        "Where the sine wave runs: flat, or along a 3D path",
+        "Le chemin de la vague sinus : plate, ou en 3D",
+    ),
     ("Colours", "Couleurs"),
     (
         "Colour the letters with the palette",

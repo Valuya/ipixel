@@ -7,7 +7,7 @@ use adw::prelude::*;
 use ipixel_desktop::content::{LetterColors, TextProgram, render_text, text_preview_animation};
 use ipixel_desktop::media;
 use ipixel_desktop::pixel_art::replace_shortcodes;
-use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, sine_scroller};
+use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePath, sine_scroller};
 use ipixel_desktop::text_render::{FontChoice, TextRenderer};
 use ipixel_protocol::command::{Color, Command};
 use ipixel_protocol::text::TextEffect;
@@ -44,12 +44,15 @@ const EFFECT_LABELS: [&str; 10] = [
 ];
 /// Position of "Sine wave": our sine scroller, not one of the display's effects.
 const SINE_WAVE_INDEX: u32 = 9;
+/// Labels in the order of [`WavePath::ALL`].
+const PATH_LABELS: [&str; 4] = ["Flat", "Around a drum", "Twister", "Depth wave"];
 
 struct TextControls {
     entry: adw::EntryRow,
     color: gtk::ColorDialogButton,
     background: gtk::ColorDialogButton,
     effect: adw::ComboRow,
+    path: adw::ComboRow,
     speed: adw::SpinRow,
     font: gtk::DropDown,
     bold: adw::SwitchRow,
@@ -86,6 +89,10 @@ impl TextControls {
     fn wave_options(&self) -> SineScrollerOptions {
         SineScrollerOptions {
             colors: WaveColors::Cycle(self.palette.colors()),
+            path: WavePath::ALL
+                .get(usize::try_from(self.path.selected()).unwrap_or(0))
+                .copied()
+                .unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -164,6 +171,9 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
 
     let effect_labels = EFFECT_LABELS.map(tr);
     let effect = combo_row(tr("Effect"), &effect_labels, SINE_WAVE_INDEX);
+    let path_labels = PATH_LABELS.map(tr);
+    let path = combo_row(tr("Path"), &path_labels, 0);
+    path.set_subtitle(tr("Where the sine wave runs: flat, or along a 3D path"));
     let speed = adw::SpinRow::with_range(1.0, MAXIMUM_SPEED, 1.0);
     speed.set_title(tr("Speed"));
     speed.set_value(DEFAULT_SPEED);
@@ -173,6 +183,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         .title(tr("Animation"))
         .build();
     animation.add(&effect);
+    animation.add(&path);
     animation.add(&speed);
     column.append(&animation);
     let palette = PaletteEditor::new();
@@ -199,6 +210,7 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
         color,
         background,
         effect,
+        path,
         speed,
         font,
         bold,
@@ -268,11 +280,18 @@ pub fn build(state: &SharedState) -> gtk::ScrolledWindow {
     {
         let changed = Rc::clone(&changed);
         let speed = controls.speed.clone();
+        let path = controls.path.clone();
         controls.effect.connect_selected_notify(move |effect| {
-            // The display's own speed does not apply to the sine wave.
-            speed.set_sensitive(effect.selected() != SINE_WAVE_INDEX);
+            // The display's own speed does not apply to the sine wave; its path only does.
+            let sine_wave = effect.selected() == SINE_WAVE_INDEX;
+            speed.set_sensitive(!sine_wave);
+            path.set_visible(sine_wave);
             changed();
         });
+    }
+    {
+        let changed = Rc::clone(&changed);
+        controls.path.connect_selected_notify(move |_| changed());
     }
     {
         let changed = Rc::clone(&changed);

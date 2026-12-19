@@ -40,9 +40,15 @@ cargo run --release --bin ipixel -- text "Hello" --color FF8800
 cargo run --release --bin ipixel -- sine "Rainbow wave :cool: with sprites :heart:"
 cargo run --release --bin ipixel -- sine "Hot :star:" --colors fire
 cargo run --release --bin ipixel -- sine "Mine" --colors FF0000,FFFFFF,0000FF
+cargo run --release --bin ipixel -- sine "Round and round" --path cylinder
 cargo run --release --bin ipixel -- cpu
 cargo run --release --bin ipixel -- music --style 2
 ```
+
+The sine wave can follow a 3D path (`--path`, or "Path" in the app's Text page): `flat`,
+`cylinder` (the wave curls around a vertical drum, spins on it, then unrolls), `twister` (a
+ribbon turning around the horizontal axis) or `depth-wave` (letters swell as a wave runs
+towards the viewer). `sine --save file.gif --no-send` only writes the GIF.
 
 Any emoji in a text is drawn as a small colour picture, taken from the system's colour emoji
 font (Noto Color Emoji); 😎 ❤️ ⭐ 👻 🦌 (also typed as `:cool:`, `:heart:`, `:star:`, `:ghost:`, `:doe:`) use

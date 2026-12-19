@@ -2,7 +2,7 @@
 
 use ipixel_desktop::content::{LetterColors, TextProgram, render_text};
 use ipixel_desktop::demo::{self, Demo};
-use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette};
+use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette, WavePath};
 use ipixel_desktop::{cpu_gauge, media, music, text_render};
 use ipixel_protocol::panel::PanelSize;
 
@@ -102,9 +102,15 @@ enum Action {
         colors: String,
         #[arg(long, default_value = "DejaVu Sans")]
         font: String,
+        /// Path of the wave: flat, curled around a drum, twisting, or running through the depth.
+        #[arg(long, value_enum, default_value = "flat")]
+        path: PathArgument,
         /// Write the animation to this GIF file as well.
         #[arg(long)]
         save: Option<PathBuf>,
+        /// Only write the GIF (needs --save): no Bluetooth, no display.
+        #[arg(long, requires = "save")]
+        no_send: bool,
         #[command(flatten)]
         placement: Placement,
     },
@@ -182,6 +188,25 @@ enum Action {
     Play { slots: Vec<u8> },
     /// Delete every stored program.
     DeleteAll,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum PathArgument {
+    Flat,
+    Cylinder,
+    Twister,
+    DepthWave,
+}
+
+impl From<PathArgument> for WavePath {
+    fn from(argument: PathArgument) -> Self {
+        match argument {
+            PathArgument::Flat => WavePath::Flat,
+            PathArgument::Cylinder => WavePath::Cylinder,
+            PathArgument::Twister => WavePath::Twister,
+            PathArgument::DepthWave => WavePath::DepthWave,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -291,6 +316,22 @@ async fn main() -> anyhow::Result<()> {
     } = &arguments.action
     {
         let frames = demo_frames((*demo).into(), text, colors, font, DEFAULT_PANEL)?;
+        let gif = media::encode_animation(&frames)?;
+        eprintln!("{} frames, {} bytes", frames.len(), gif.len());
+        std::fs::write(path, &gif)?;
+        return Ok(());
+    }
+    if let Action::Sine {
+        text,
+        colors,
+        font,
+        path: wave_path,
+        save: Some(path),
+        no_send: true,
+        ..
+    } = &arguments.action
+    {
+        let frames = sine_frames(text, colors, font, (*wave_path).into(), DEFAULT_PANEL)?;
         let gif = media::encode_animation(&frames)?;
         eprintln!("{} frames, {} bytes", frames.len(), gif.len());
         std::fs::write(path, &gif)?;
@@ -468,22 +509,12 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
             text,
             colors,
             font,
+            path: wave_path,
             save,
+            no_send: _,
             placement,
         } => {
-            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
-                family: font,
-                bold: true,
-            })?;
-            let frames = ipixel_desktop::sine_scroller::sine_scroller(
-                &text,
-                &renderer,
-                panel.size,
-                SineScrollerOptions {
-                    colors: parse_wave_colors(&colors)?,
-                    ..Default::default()
-                },
-            );
+            let frames = sine_frames(&text, &colors, &font, wave_path.into(), panel.size)?;
             let gif = media::encode_animation(&frames)?;
             eprintln!("{} frames, {} bytes", frames.len(), gif.len());
             if let Some(path) = save {
@@ -699,6 +730,29 @@ fn demo_frames(
         &parse_wave_colors(colors)?,
         &renderer,
         panel,
+    ))
+}
+
+fn sine_frames(
+    text: &str,
+    colors: &str,
+    font: &str,
+    path: WavePath,
+    panel: PanelSize,
+) -> anyhow::Result<Vec<media::AnimationFrame>> {
+    let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+        family: font.to_owned(),
+        bold: true,
+    })?;
+    Ok(ipixel_desktop::sine_scroller::sine_scroller(
+        text,
+        &renderer,
+        panel,
+        SineScrollerOptions {
+            colors: parse_wave_colors(colors)?,
+            path,
+            ..Default::default()
+        },
     ))
 }
 
