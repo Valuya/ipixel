@@ -18,7 +18,7 @@ The protocol was read from the official Android app; it is documented in
 | `ipixel-protocol` | Frames, commands, uploads, text glyph encoding. No I/O. |
 | `ipixel-bluetooth` | BlueZ over D-Bus (zbus): scan, GATT writes, notifications. |
 | `ipixel-client` | Handshake, commands, uploads paced by the display's acknowledgements. |
-| `ipixel-desktop` | Picture fitting, text rendering, sine scroller, CPU gauge, music analysis, the app and the CLI. |
+| `ipixel-desktop` | Picture fitting, text rendering, sine scroller, demo animations, CPU gauge, music analysis, the app and the CLI. |
 
 ## Install
 
@@ -51,6 +51,18 @@ protocol's emoji blocks, and `text --colors` paints the letters with a palette:
 
 ```sh
 cargo run --release --bin ipixel -- text "Hi :cool: :heart:" --colors rainbow
+```
+
+Ready-made demo animations: three lit cubes tumbling over stars, a game of falling blocks
+played by a small built-in player (the well lies on its side, pieces fall to the left), fire,
+and words on a sign that turns in 3D, one word per face:
+
+```sh
+cargo run --release --bin ipixel -- demo cubes --slot 1
+cargo run --release --bin ipixel -- demo blocks --slot 2
+cargo run --release --bin ipixel -- demo fire --slot 3
+cargo run --release --bin ipixel -- demo spinning-text --text "Bonjour !|Bonne|journée ❤️" --slot 4
+cargo run --release --bin ipixel -- demo fire --save fire.gif --no-send
 ```
 
 The music visualiser listens to what the computer plays through PipeWire (`pw-record`)

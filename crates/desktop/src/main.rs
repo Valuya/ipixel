@@ -1,8 +1,10 @@
 //! `ipixel`: drive an iPixel Color LED display from the command line.
 
 use ipixel_desktop::content::{LetterColors, TextProgram, render_text};
+use ipixel_desktop::demo::{self, Demo};
 use ipixel_desktop::sine_scroller::{SineScrollerOptions, WaveColors, WavePalette};
 use ipixel_desktop::{cpu_gauge, media, music, text_render};
+use ipixel_protocol::panel::PanelSize;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,6 +22,11 @@ use ipixel_protocol::upload::{UploadKind, UploadTarget};
 
 const SCAN_DURATION: Duration = Duration::from_secs(5);
 const LINGER_BEFORE_DISCONNECT: Duration = Duration::from_millis(800);
+/// The panel this tool was made for, for animations written without a display connected.
+const DEFAULT_PANEL: PanelSize = PanelSize {
+    width: 64,
+    height: 16,
+};
 
 #[derive(Parser)]
 #[command(version, about = "Drive an iPixel Color LED display over Bluetooth")]
@@ -101,6 +108,27 @@ enum Action {
         #[command(flatten)]
         placement: Placement,
     },
+    /// A ready-made demo animation: 3D cubes, falling blocks, fire or text spinning in 3D.
+    Demo {
+        #[arg(value_enum)]
+        demo: DemoArgument,
+        /// Words for the spinning text, one per face, separated by |.
+        #[arg(long, default_value = "iPixel|Hello!")]
+        text: String,
+        /// Palette for the spinning text (as for `sine --colors`).
+        #[arg(long, default_value = "rainbow")]
+        colors: String,
+        #[arg(long, default_value = "DejaVu Sans")]
+        font: String,
+        /// Write the animation to this GIF file as well.
+        #[arg(long)]
+        save: Option<PathBuf>,
+        /// Only write the GIF (needs --save): no Bluetooth, no display.
+        #[arg(long, requires = "save")]
+        no_send: bool,
+        #[command(flatten)]
+        placement: Placement,
+    },
     /// Live CPU gauge, refreshed until interrupted (unless --once).
     Cpu {
         /// Seconds between refreshes.
@@ -154,6 +182,25 @@ enum Action {
     Play { slots: Vec<u8> },
     /// Delete every stored program.
     DeleteAll,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DemoArgument {
+    Cubes,
+    Blocks,
+    Fire,
+    SpinningText,
+}
+
+impl From<DemoArgument> for Demo {
+    fn from(argument: DemoArgument) -> Self {
+        match argument {
+            DemoArgument::Cubes => Demo::Cubes,
+            DemoArgument::Blocks => Demo::FallingBlocks,
+            DemoArgument::Fire => Demo::Fire,
+            DemoArgument::SpinningText => Demo::SpinningText,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -231,6 +278,22 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
     let arguments = Arguments::parse();
+    if let Action::Demo {
+        demo,
+        text,
+        colors,
+        font,
+        save: Some(path),
+        no_send: true,
+        ..
+    } = &arguments.action
+    {
+        let frames = demo_frames((*demo).into(), text, colors, font, DEFAULT_PANEL)?;
+        let gif = media::encode_animation(&frames)?;
+        eprintln!("{} frames, {} bytes", frames.len(), gif.len());
+        std::fs::write(path, &gif)?;
+        return Ok(());
+    }
     let bluetooth = Bluetooth::open().await.context("opening Bluetooth")?;
 
     if let Action::Scan = arguments.action {
@@ -426,6 +489,23 @@ async fn run(client: &DisplayClient, action: Action) -> anyhow::Result<()> {
             }
             upload(client, UploadKind::Animation, &gif, placement.target()?).await?;
         }
+        Action::Demo {
+            demo,
+            text,
+            colors,
+            font,
+            save,
+            no_send: _,
+            placement,
+        } => {
+            let frames = demo_frames(demo.into(), &text, &colors, &font, panel.size)?;
+            let gif = media::encode_animation(&frames)?;
+            eprintln!("{} frames, {} bytes", frames.len(), gif.len());
+            if let Some(path) = save {
+                std::fs::write(&path, &gif)?;
+            }
+            upload(client, UploadKind::Animation, &gif, placement.target()?).await?;
+        }
         Action::Play { slots } => {
             let slots = slots
                 .into_iter()
@@ -598,6 +678,29 @@ fn parse_time(text: &str) -> anyhow::Result<(u8, u8)> {
     let minute: u8 = minute.parse().context("minute")?;
     anyhow::ensure!(hour < 24 && minute < 60, "no such time: {text}");
     Ok((hour, minute))
+}
+
+/// The frames of a demo; only the spinning text uses the words, palette and font.
+fn demo_frames(
+    demo: Demo,
+    text: &str,
+    colors: &str,
+    font: &str,
+    panel: PanelSize,
+) -> anyhow::Result<Vec<media::AnimationFrame>> {
+    Ok(match demo {
+        Demo::Cubes => demo::spinning_cubes(panel),
+        Demo::FallingBlocks => demo::falling_blocks(panel),
+        Demo::Fire => demo::fire(panel),
+        Demo::SpinningText => {
+            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+                family: font.to_owned(),
+                bold: true,
+            })?;
+            let words: Vec<String> = text.split('|').map(str::to_owned).collect();
+            demo::spinning_text(&words, &renderer, panel, &parse_wave_colors(colors)?)
+        }
+    })
 }
 
 fn parse_wave_colors(text: &str) -> anyhow::Result<WaveColors> {

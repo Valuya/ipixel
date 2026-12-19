@@ -1,0 +1,78 @@
+//! Self-contained demo animations, computed frame by frame and played as looping GIFs:
+//! spinning cubes, falling blocks, fire, and text turning in 3D.
+
+mod cubes;
+mod falling_blocks;
+mod fire;
+mod spinning_text;
+
+pub use cubes::spinning_cubes;
+pub use falling_blocks::falling_blocks;
+pub use fire::fire;
+pub use spinning_text::spinning_text;
+
+use image::Rgb;
+
+/// Every demo, as the command line names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Demo {
+    Cubes,
+    FallingBlocks,
+    Fire,
+    SpinningText,
+}
+
+/// A small deterministic random source, so a demo looks the same every time it is made.
+pub(crate) struct SeededRandom {
+    state: u64,
+}
+
+impl SeededRandom {
+    pub(crate) fn new(seed: u64) -> Self {
+        Self { state: seed.max(1) }
+    }
+
+    /// xorshift64*.
+    pub(crate) fn next_value(&mut self) -> u64 {
+        self.state ^= self.state >> 12;
+        self.state ^= self.state << 25;
+        self.state ^= self.state >> 27;
+        self.state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    /// A whole number in `0..bound` (`bound` must not be zero).
+    pub(crate) fn below(&mut self, bound: u32) -> u32 {
+        ((self.next_value() >> 32) % u64::from(bound)) as u32
+    }
+
+    /// A number in `0.0..1.0`.
+    pub(crate) fn unit(&mut self) -> f32 {
+        (self.next_value() >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// `color` with every channel multiplied by `factor` (clamped to the channel range).
+pub(crate) fn scaled(color: Rgb<u8>, factor: f32) -> Rgb<u8> {
+    Rgb(color
+        .0
+        .map(|channel| (f32::from(channel) * factor).round().clamp(0.0, 255.0) as u8))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seeded_random_repeats_and_stays_in_range() {
+        let mut first = SeededRandom::new(7);
+        let mut second = SeededRandom::new(7);
+        for _ in 0..100 {
+            let value = first.below(5);
+            assert_eq!(value, second.below(5));
+            assert!(value < 5);
+            let unit = first.unit();
+            second.unit();
+            assert!((0.0..1.0).contains(&unit));
+        }
+    }
+}

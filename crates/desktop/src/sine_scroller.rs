@@ -293,7 +293,7 @@ impl WavePalette {
     }
 }
 
-fn blend(from: Rgb<u8>, to: Rgb<u8>, share: f32) -> Rgb<u8> {
+pub(crate) fn blend(from: Rgb<u8>, to: Rgb<u8>, share: f32) -> Rgb<u8> {
     let mut mixed = [0; 3];
     for (channel, value) in mixed.iter_mut().enumerate() {
         let start = f32::from(from.0[channel]);
