@@ -108,11 +108,11 @@ enum Action {
         #[command(flatten)]
         placement: Placement,
     },
-    /// A ready-made demo animation: 3D cubes, falling blocks, fire or text spinning in 3D.
+    /// A ready-made demo animation: 3D cubes, falling blocks, fire, text spinning in 3D or text revealed by flames.
     Demo {
         #[arg(value_enum)]
         demo: DemoArgument,
-        /// Words for the spinning text, one per face, separated by |.
+        /// Words for the text demos (one per face or per blaze), separated by |.
         #[arg(long, default_value = "iPixel|Hello!")]
         text: String,
         /// Palette for the spinning text (as for `sine --colors`).
@@ -190,6 +190,7 @@ enum DemoArgument {
     Blocks,
     Fire,
     SpinningText,
+    BurningText,
 }
 
 impl From<DemoArgument> for Demo {
@@ -199,6 +200,7 @@ impl From<DemoArgument> for Demo {
             DemoArgument::Blocks => Demo::FallingBlocks,
             DemoArgument::Fire => Demo::Fire,
             DemoArgument::SpinningText => Demo::SpinningText,
+            DemoArgument::BurningText => Demo::BurningText,
         }
     }
 }
@@ -699,6 +701,14 @@ fn demo_frames(
             })?;
             let words: Vec<String> = text.split('|').map(str::to_owned).collect();
             demo::spinning_text(&words, &renderer, panel, &parse_wave_colors(colors)?)
+        }
+        Demo::BurningText => {
+            let renderer = text_render::TextRenderer::new(&text_render::FontChoice {
+                family: font.to_owned(),
+                bold: true,
+            })?;
+            let words: Vec<String> = text.split('|').map(str::to_owned).collect();
+            demo::burning_text(&words, &renderer, panel)
         }
     })
 }

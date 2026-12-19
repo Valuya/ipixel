@@ -8,10 +8,14 @@ mod spinning_text;
 
 pub use cubes::spinning_cubes;
 pub use falling_blocks::falling_blocks;
-pub use fire::fire;
+pub use fire::{burning_text, fire};
 pub use spinning_text::spinning_text;
 
 use image::Rgb;
+use ipixel_protocol::panel::PanelSize;
+
+use crate::sine_scroller::PictureStrip;
+use crate::text_render::TextRenderer;
 
 /// Every demo, as the command line names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +24,7 @@ pub enum Demo {
     FallingBlocks,
     Fire,
     SpinningText,
+    BurningText,
 }
 
 /// A small deterministic random source, so a demo looks the same every time it is made.
@@ -48,6 +53,35 @@ impl SeededRandom {
     /// A number in `0.0..1.0`.
     pub(crate) fn unit(&mut self) -> f32 {
         (self.next_value() >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// A word laid out as large as possible up to `tallest` rows, narrow enough for the panel.
+pub(crate) struct FittedWord {
+    pub(crate) strip: PictureStrip,
+    pub(crate) height: u32,
+}
+
+impl FittedWord {
+    /// Columns kept free on each side of the panel.
+    const SIDE_MARGIN: u32 = 2;
+    const SMALLEST_HEIGHT: u32 = 7;
+
+    pub(crate) fn build(
+        word: &str,
+        renderer: &TextRenderer,
+        panel: PanelSize,
+        tallest: u32,
+    ) -> Self {
+        let room = u32::from(panel.width).saturating_sub(2 * Self::SIDE_MARGIN);
+        let mut height = tallest;
+        loop {
+            let strip = PictureStrip::build(word, renderer, height);
+            if strip.width() <= room || height <= Self::SMALLEST_HEIGHT {
+                return Self { strip, height };
+            }
+            height -= 1;
+        }
     }
 }
 

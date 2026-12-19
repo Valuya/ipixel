@@ -6,9 +6,9 @@ use std::time::Duration;
 use image::RgbImage;
 use ipixel_protocol::panel::PanelSize;
 
-use super::scaled;
+use super::{FittedWord, scaled};
 use crate::media::AnimationFrame;
-use crate::sine_scroller::{PictureStrip, StripPixel, WaveColors};
+use crate::sine_scroller::{StripPixel, WaveColors};
 use crate::text_render::TextRenderer;
 
 const FRAME_DURATION: Duration = Duration::from_millis(40);
@@ -18,32 +18,10 @@ const HOLD_FRAMES: u32 = 30;
 const TURN_FRAMES: u32 = 22;
 /// Distance from the viewer to the sign's axis, in panel pixels: the smaller, the deeper.
 const VIEWING_DISTANCE: f32 = 70.0;
-/// Columns between the sign's edge and the panel's edge.
-const SIDE_MARGIN: u32 = 2;
 const COLOR_CYCLE_COLUMNS: f32 = 40.0;
 /// Colour cycles over the whole loop: a whole number, so the loop has no seam.
 const COLOR_CYCLES_PER_LOOP: f32 = 2.0;
 const SHADOW_LIGHT: f32 = 0.35;
-
-/// One face of the sign: a word laid out at a height that fits the panel width.
-struct SignFace {
-    strip: PictureStrip,
-    height: u32,
-}
-
-impl SignFace {
-    fn build(word: &str, renderer: &TextRenderer, panel: PanelSize) -> Self {
-        let room = u32::from(panel.width) - 2 * SIDE_MARGIN;
-        let mut height = u32::from(panel.height) - 2;
-        loop {
-            let strip = PictureStrip::build(word, renderer, height);
-            if strip.width() <= room || height <= 7 {
-                return Self { strip, height };
-            }
-            height -= 1;
-        }
-    }
-}
 
 /// Frames of `words` taking turns on a sign that spins around its vertical axis.
 pub fn spinning_text(
@@ -52,9 +30,9 @@ pub fn spinning_text(
     panel: PanelSize,
     colors: &WaveColors,
 ) -> Vec<AnimationFrame> {
-    let faces: Vec<SignFace> = words
+    let faces: Vec<FittedWord> = words
         .iter()
-        .map(|word| SignFace::build(word, renderer, panel))
+        .map(|word| FittedWord::build(word, renderer, panel, u32::from(panel.height) - 2))
         .collect();
     if faces.is_empty() {
         return Vec::new();

@@ -55,13 +55,15 @@ cargo run --release --bin ipixel -- text "Hi :cool: :heart:" --colors rainbow
 
 Ready-made demo animations: three lit cubes tumbling over stars, a game of falling blocks
 played by a small built-in player (the well lies on its side, pieces fall to the left), fire,
-and words on a sign that turns in 3D, one word per face:
+words on a sign that turns in 3D, one word per face, and words revealed by a blaze that
+burns down and leaves them glowing, one word per blaze:
 
 ```sh
 cargo run --release --bin ipixel -- demo cubes --slot 1
 cargo run --release --bin ipixel -- demo blocks --slot 2
 cargo run --release --bin ipixel -- demo fire --slot 3
 cargo run --release --bin ipixel -- demo spinning-text --text "Bonjour !|Bonne|journée ❤️" --slot 4
+cargo run --release --bin ipixel -- demo burning-text --text "Bonjour !|Lucie ❤️" --slot 5
 cargo run --release --bin ipixel -- demo fire --save fire.gif --no-send
 ```
 
