@@ -148,7 +148,7 @@ const FRENCH: &[(&str, &str)] = &[
     ("Sine wave", "Vague sinus"),
     ("Path", "Trajectoire"),
     ("Flat", "Plate"),
-    ("Around a drum", "Autour d’un cylindre"),
+    ("Half turn around a drum", "Demi-tour autour d’un cylindre"),
     ("Twister", "Twister"),
     ("Depth wave", "Vague en profondeur"),
     (

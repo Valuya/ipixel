@@ -45,7 +45,7 @@ const EFFECT_LABELS: [&str; 10] = [
 /// Position of "Sine wave": our sine scroller, not one of the display's effects.
 const SINE_WAVE_INDEX: u32 = 9;
 /// Labels in the order of [`WavePath::ALL`].
-const PATH_LABELS: [&str; 4] = ["Flat", "Around a drum", "Twister", "Depth wave"];
+const PATH_LABELS: [&str; 4] = ["Flat", "Half turn around a drum", "Twister", "Depth wave"];
 
 struct TextControls {
     entry: adw::EntryRow,

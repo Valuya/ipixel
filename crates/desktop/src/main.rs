@@ -102,7 +102,7 @@ enum Action {
         colors: String,
         #[arg(long, default_value = "DejaVu Sans")]
         font: String,
-        /// Path of the wave: flat, curled around a drum, twisting, or running through the depth.
+        /// Path of the wave: flat, half turn around a drum, twisting, or running through the depth.
         #[arg(long, value_enum, default_value = "flat")]
         path: PathArgument,
         /// Write the animation to this GIF file as well.

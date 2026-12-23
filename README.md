@@ -46,7 +46,7 @@ cargo run --release --bin ipixel -- music --style 2
 ```
 
 The sine wave can follow a 3D path (`--path`, or "Path" in the app's Text page): `flat`,
-`cylinder` (the wave curls around a vertical drum, spins on it, then unrolls), `twister` (a
+`cylinder` (a half turn: in along the front of a drum, away behind it), `twister` (a
 ribbon turning around the horizontal axis) or `depth-wave` (letters swell as a wave runs
 towards the viewer). `sine --save file.gif --no-send` only writes the GIF.
 

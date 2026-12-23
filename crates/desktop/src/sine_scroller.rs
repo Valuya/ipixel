@@ -1,7 +1,7 @@
 //! A demo-scene sine scroller: text sliding across the panel, every column riding a sine
 //! wave, coloured by a rainbow that cycles. Rendered here as frames, played as a GIF.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use image::{Rgb, RgbImage};
@@ -156,7 +156,7 @@ pub enum WavePath {
     /// A flat sine wave.
     #[default]
     Flat,
-    /// The wave curls around a vertical drum, spins on it, then unrolls.
+    /// A half turn around a vertical drum: in along its front, away along its back.
     Cylinder,
     /// A ribbon twisting around the horizontal axis.
     Twister,
@@ -173,18 +173,19 @@ impl WavePath {
     ];
 }
 
-/// Drum radius relative to the panel width.
-const DRUM_RADIUS_RATIO: f32 = 0.38;
-/// Rows the back of the drum rises and its front sinks: the drum is seen from a little above.
-const DRUM_TILT: f32 = 2.5;
-/// Height of the letters at the back of the drum, and how bright they are.
-const DRUM_BACK_SCALE: f32 = 0.5;
-const DRUM_BACK_BRIGHTNESS: f32 = 0.18;
-/// Scroll progress over which the wave curls onto the drum, then off it again.
-const DRUM_CURL: std::ops::Range<f32> = 0.15..0.35;
-const DRUM_UNCURL: std::ops::Range<f32> = 0.65..0.85;
-/// Scroll speed left while the text is on the drum, so it spins a while.
-const DRUM_SLOWEST_SPEED: f32 = 0.4;
+/// Drum radius and position of its axis, relative to the panel width.
+const DRUM_RADIUS_RATIO: f32 = 0.22;
+const DRUM_AXIS_RATIO: f32 = 0.25;
+/// Letters are smaller on the drum path, so its front and its back fit above each other.
+const DRUM_TEXT_HEIGHT_RATIO: f32 = 0.62;
+/// Middle of the letters in front of the drum and behind it, relative to the panel height.
+const DRUM_FRONT_ROW_RATIO: f32 = 0.63;
+const DRUM_BACK_ROW_RATIO: f32 = 0.21;
+/// Share of the sine wave kept on the drum path.
+const DRUM_WAVE_SHARE: f32 = 0.35;
+/// Size and brightness of the letters behind the drum.
+const DRUM_BACK_SCALE: f32 = 0.6;
+const DRUM_BACK_BRIGHTNESS: f32 = 0.35;
 /// Columns per twister turn, and turns per frame.
 const TWIST_LENGTH: f32 = 220.0;
 const TWIST_SPEED: f32 = 0.014;
@@ -212,6 +213,61 @@ struct ColumnPlacement {
     depth: f32,
 }
 
+/// The half turn around the drum, seen from a little above.
+struct DrumPath {
+    axis: f32,
+    radius: f32,
+    /// Columns from the right edge of the panel to the drum.
+    approach: f32,
+}
+
+impl DrumPath {
+    fn new(panel: PanelSize) -> Self {
+        let panel_width = f32::from(panel.width);
+        let axis = panel_width * DRUM_AXIS_RATIO;
+        Self {
+            axis,
+            radius: panel_width * DRUM_RADIUS_RATIO,
+            approach: panel_width - axis,
+        }
+    }
+
+    /// Columns travelled from entering the panel to leaving it.
+    fn length(&self) -> f32 {
+        self.approach + PI * self.radius + self.approach / DRUM_BACK_SCALE
+    }
+
+    /// Angle around the drum after `travelled` columns: 0 in front, half a turn behind.
+    fn angle(&self, travelled: f32) -> f32 {
+        ((travelled - self.approach) / self.radius).clamp(0.0, PI)
+    }
+
+    /// From 0 behind the drum to 1 in front of it.
+    fn nearness(&self, travelled: f32) -> f32 {
+        (1.0 + self.angle(travelled).cos()) / 2.0
+    }
+
+    fn scale(&self, travelled: f32) -> f32 {
+        between(DRUM_BACK_SCALE, 1.0, self.nearness(travelled))
+    }
+
+    fn center_x(&self, travelled: f32) -> f32 {
+        let past_drum = travelled - self.approach - PI * self.radius;
+        if travelled < self.approach {
+            self.axis + self.approach - travelled
+        } else if past_drum > 0.0 {
+            self.axis + past_drum * DRUM_BACK_SCALE
+        } else {
+            self.axis - self.radius * self.angle(travelled).sin() * self.scale(travelled)
+        }
+    }
+}
+
+/// The value `share` of the way from `start` to `end`.
+fn between(start: f32, end: f32, share: f32) -> f32 {
+    start + (end - start) * share
+}
+
 /// Frames of `text` (with optional `:shortcode:` sprites) scrolling along a sine wave.
 pub fn sine_scroller(
     text: &str,
@@ -221,35 +277,26 @@ pub fn sine_scroller(
 ) -> Vec<AnimationFrame> {
     let panel_width = u32::from(panel.width);
     let panel_height = u32::from(panel.height);
-    let text_height = ((panel_height as f32 * options.text_height_ratio).round() as u32).max(5);
+    let (text_height_ratio, path_length) = match options.path {
+        WavePath::Cylinder => (DRUM_TEXT_HEIGHT_RATIO, DrumPath::new(panel).length()),
+        _ => (options.text_height_ratio, panel_width as f32),
+    };
+    let text_height = ((panel_height as f32 * text_height_ratio).round() as u32).max(5);
     let strip = PictureStrip::build(text, renderer, text_height);
     let amplitude = (panel_height - text_height) as f32 / 2.0;
-    let travel = (strip.width() + panel_width) as f32;
+    let travel = strip.width() as f32 + path_length;
     let step = options.scroll_step.max(1) as f32;
 
     let mut frames = Vec::new();
     let mut scroll = 0.0_f32;
     while scroll < travel {
         let time = frames.len() as f32;
-        let progress = scroll / travel;
-        let bend = match options.path {
-            WavePath::Cylinder => drum_bend(progress),
-            _ => 0.0,
-        };
         let mut placements: Vec<ColumnPlacement> = (0..i64::from(strip.width()))
             .filter_map(|strip_column| {
                 let flat_x = strip_column as f32 + panel_width as f32 - scroll;
                 let phase = strip_column as f32 / options.wavelength + time * options.wave_speed;
-                let center_y = panel_height as f32 / 2.0 + amplitude * (phase * TAU).sin();
-                place_column(
-                    options.path,
-                    strip_column,
-                    flat_x,
-                    center_y,
-                    time,
-                    bend,
-                    panel_width as f32,
-                )
+                let wave_offset = amplitude * (phase * TAU).sin();
+                place_column(options.path, strip_column, flat_x, wave_offset, time, panel)
             })
             .collect();
         placements.sort_by(|first, second| first.depth.total_cmp(&second.depth));
@@ -262,37 +309,26 @@ pub fn sine_scroller(
             picture,
             duration: options.frame_duration,
         });
-        scroll += step * (1.0 - (1.0 - DRUM_SLOWEST_SPEED) * bend);
+        scroll += step;
     }
     frames
-}
-
-/// How far the wave is curled onto the drum (0 flat, 1 a full drum) at this point of the scroll.
-fn drum_bend(progress: f32) -> f32 {
-    let curl = smoothstep((progress - DRUM_CURL.start) / (DRUM_CURL.end - DRUM_CURL.start));
-    let uncurl = smoothstep((DRUM_UNCURL.end - progress) / (DRUM_UNCURL.end - DRUM_UNCURL.start));
-    curl.min(uncurl)
-}
-
-fn smoothstep(value: f32) -> f32 {
-    let clamped = value.clamp(0.0, 1.0);
-    clamped * clamped * (3.0 - 2.0 * clamped)
 }
 
 fn place_column(
     path: WavePath,
     strip_column: i64,
     flat_x: f32,
-    center_y: f32,
+    wave_offset: f32,
     time: f32,
-    bend: f32,
-    panel_width: f32,
+    panel: PanelSize,
 ) -> Option<ColumnPlacement> {
+    let panel_width = f32::from(panel.width);
+    let panel_height = f32::from(panel.height);
     let flat = ColumnPlacement {
         strip_column,
         center_x: flat_x + 0.5,
         width: 1.0,
-        center_y,
+        center_y: panel_height / 2.0 + wave_offset,
         vertical_scale: 1.0,
         brightness: 1.0,
         depth: 0.0,
@@ -300,27 +336,19 @@ fn place_column(
     let placement = match path {
         WavePath::Flat => flat,
         WavePath::Cylinder => {
-            let curvature = bend / (panel_width * DRUM_RADIUS_RATIO);
-            if curvature < 1e-4 {
-                flat
-            } else {
-                let middle = panel_width / 2.0;
-                let angle = (flat.center_x - middle) * curvature;
-                if angle.abs() > std::f32::consts::PI {
-                    return None;
-                }
-                let facing = angle.cos();
-                let nearness = (facing + 1.0) / 2.0;
-                ColumnPlacement {
-                    center_x: middle + angle.sin() / curvature,
-                    width: facing.abs(),
-                    center_y: center_y + DRUM_TILT * bend * facing,
-                    vertical_scale: DRUM_BACK_SCALE + (1.0 - DRUM_BACK_SCALE) * nearness,
-                    brightness: DRUM_BACK_BRIGHTNESS
-                        + (1.0 - DRUM_BACK_BRIGHTNESS) * nearness * nearness,
-                    depth: facing,
-                    ..flat
-                }
+            let drum = DrumPath::new(panel);
+            let travelled = panel_width - flat.center_x;
+            let nearness = drum.nearness(travelled);
+            let row_ratio = between(DRUM_BACK_ROW_RATIO, DRUM_FRONT_ROW_RATIO, nearness);
+            let scale = drum.scale(travelled);
+            ColumnPlacement {
+                center_x: drum.center_x(travelled),
+                width: (drum.center_x(travelled + 0.5) - drum.center_x(travelled - 0.5)).abs(),
+                center_y: panel_height * row_ratio + wave_offset * DRUM_WAVE_SHARE * scale,
+                vertical_scale: scale,
+                brightness: between(DRUM_BACK_BRIGHTNESS, 1.0, nearness),
+                depth: nearness,
+                ..flat
             }
         }
         WavePath::Twister => {
@@ -537,34 +565,46 @@ pub fn rainbow(hue: f32) -> Rgb<u8> {
 mod tests {
     use super::*;
 
+    const PANEL: PanelSize = PanelSize {
+        width: 64,
+        height: 16,
+    };
+
     #[test]
-    fn the_drum_curls_in_the_middle_of_the_scroll_only() {
-        assert_eq!(drum_bend(0.0), 0.0);
-        assert_eq!(drum_bend(0.5), 1.0);
-        assert_eq!(drum_bend(1.0), 0.0);
-        assert!(drum_bend(0.25) > 0.0 && drum_bend(0.25) < 1.0);
+    fn the_drum_turns_the_text_once_and_never_backwards() {
+        let drum = DrumPath::new(PANEL);
+        let positions: Vec<f32> = (0..=drum.length() as u32)
+            .map(|travelled| drum.center_x(travelled as f32))
+            .collect();
+        let leftmost = positions
+            .iter()
+            .enumerate()
+            .min_by(|(_, first), (_, second)| first.total_cmp(second))
+            .map(|(index, _)| index)
+            .expect("the path is not empty");
+        assert!(positions[..=leftmost].is_sorted_by(|before, after| before > after));
+        assert!(positions[leftmost..].is_sorted_by(|before, after| before < after));
+        assert!(positions[leftmost] >= 0.0);
+        assert!(positions[0] >= 63.9 && positions[positions.len() - 1] >= 62.0);
     }
 
     #[test]
-    fn the_drum_shows_its_back_small_dim_and_higher() {
-        let place = |flat_x: f32| place_column(WavePath::Cylinder, 0, flat_x, 8.0, 0.0, 1.0, 64.0);
-        let front = place(31.5).expect("the front faces the viewer");
-        assert!((front.center_x - 32.0).abs() < 0.01);
-        assert_eq!(front.vertical_scale, 1.0);
-        assert!(front.center_y > 8.0);
-        // Half a turn around the drum: its back, right behind the front.
-        let half_turn = std::f32::consts::PI * 64.0 * DRUM_RADIUS_RATIO;
-        let back = place(31.5 + half_turn * 0.99).expect("the back is still on the drum");
-        assert!((back.center_x - 32.0).abs() < 1.0);
-        assert!(back.vertical_scale < 0.6 && back.brightness < 0.3);
-        assert!(back.center_y < 8.0 && back.depth < front.depth);
-        assert!(place(31.5 + half_turn * 1.01).is_none());
+    fn the_back_of_the_drum_is_small_dim_and_higher() {
+        let place = |travelled: f32| {
+            place_column(WavePath::Cylinder, 0, 63.5 - travelled, 0.0, 0.0, PANEL)
+                .expect("on the panel")
+        };
+        let front = place(20.0);
+        let back = place(DrumPath::new(PANEL).length() - 20.0);
+        assert_eq!((front.vertical_scale, front.brightness), (1.0, 1.0));
+        assert!(back.vertical_scale < front.vertical_scale && back.brightness < front.brightness);
+        assert!(back.center_y < front.center_y && back.depth < front.depth);
     }
 
     #[test]
     fn the_twister_turns_the_text_upside_down_and_back() {
         let facings: Vec<f32> = (0..200)
-            .filter_map(|column| place_column(WavePath::Twister, column, 10.0, 8.0, 0.0, 0.0, 64.0))
+            .filter_map(|column| place_column(WavePath::Twister, column, 10.0, 0.0, 0.0, PANEL))
             .map(|placement| placement.vertical_scale)
             .collect();
         assert!(facings.iter().any(|facing| *facing > 0.99));
@@ -574,11 +614,11 @@ mod tests {
     #[test]
     fn the_flat_path_keeps_every_column_in_place() {
         let placement =
-            place_column(WavePath::Flat, 7, 12.0, 8.0, 3.0, 0.0, 64.0).expect("on the panel");
+            place_column(WavePath::Flat, 7, 12.0, 0.0, 3.0, PANEL).expect("on the panel");
         assert_eq!(placement.center_x, 12.5);
         assert_eq!(placement.width, 1.0);
         assert_eq!(placement.vertical_scale, 1.0);
-        assert!(place_column(WavePath::Flat, 7, 70.0, 8.0, 3.0, 0.0, 64.0).is_none());
+        assert!(place_column(WavePath::Flat, 7, 70.0, 0.0, 3.0, PANEL).is_none());
     }
 
     #[test]
